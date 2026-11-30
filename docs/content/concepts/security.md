@@ -7,7 +7,7 @@ og:description: "What Tesseract does and doesn't protect against when you build,
 
 A Tesseract is code. Building, running, or loading one gives that code the same access as any other program you run. Tesseract doesn't sandbox it, and a served Tesseract doesn't check who is calling it, so access control has to come from the network or a proxy in front of it.
 
-## Don't
+## Best practices
 
 - **Don't build Tesseracts from source you don't trust.** `tesseract build` installs whatever the requirements file lists, runs `custom_build_steps`, and pulls the configured `base_image`. Treat it like `docker build` on an untrusted Dockerfile.
 - **Don't run images you don't trust.** This covers `tesseract run`, `tesseract serve`, and `Tesseract.from_image`.
