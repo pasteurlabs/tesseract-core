@@ -5,7 +5,7 @@ og:description: "What Tesseract does and doesn't protect against when you build,
 
 # Security considerations
 
-A Tesseract is code. Building, running, or loading one gives that code the same access as any other program you run. Tesseract doesn't sandbox it, and a served Tesseract doesn't check who is calling it, so access control has to come from the network or a proxy in front of it.
+A Tesseract is code. Building or running one gives that code the same access as any other program you run. Tesseract doesn't sandbox it, and a served Tesseract doesn't check who is calling it, so access control has to come from the network or a proxy in front of it.
 
 ## Best practices
 
