@@ -3,6 +3,9 @@ description: Report a new bug encountered while using Tesseract.
 type: "Bug"
 
 body:
+  - type: markdown
+    attributes:
+      value: "**Found an exploitable vulnerability, or unsure whether it's safe to post publicly?** Email [oss@simulation.science](mailto:oss@simulation.science) instead of opening an issue."
   - type: textarea
     id: description
     attributes:
