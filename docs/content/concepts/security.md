@@ -10,8 +10,7 @@ A Tesseract is code. Building or running one gives that code the same access as 
 ## Best practices
 
 - **Don't build Tesseracts from source you don't trust.** `tesseract build` installs whatever the requirements file lists, runs `custom_build_steps`, and pulls the configured `base_image`. Treat it like `docker build` on an untrusted Dockerfile.
-- **Don't run images you don't trust.** This covers `tesseract run`, `tesseract serve`, and `Tesseract.from_image`.
-- **Don't load a `tesseract_api.py` you don't trust with `Tesseract.from_tesseract_api`.** It's imported into your Python process, with no container in between.
+- **Don't execute Tesseracts you don't trust.** Whether running direct from source (`Tesseract.from_source`, `Tesseract.from_tesseract_api`, `tesseract-runtime ...`) or from an image (`tesseract run`, `tesseract serve`, and `Tesseract.from_image`), Tesseracts can run arbitrary code on your machine. 
 - **Don't serve on a public IP address unless something else limits who can connect.** `tesseract serve` binds to `127.0.0.1` by default, with is reachable only from the local machine. This is not the case when passing for example `--host-ip 0.0.0.0`, which opens the Tesseract to the entire network. To limit access, use a firewall, VPN, or authenticating reverse proxy.
 
 ## Don't assume
