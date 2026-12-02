@@ -5,7 +5,7 @@ og:description: "What Tesseract does and doesn't protect against when you build,
 
 # Security considerations
 
-A Tesseract should simply be thought of as a form of code. Building or running one gives that code the same access to your machine as any other program you run. Containerisation provides portability not failsafe sandboxing, and a served Tesseract doesn't check who is calling it, so access control has to come from the network or a proxy in front of it.
+A Tesseract should simply be thought of as a form of code. Building or running one gives that code the same access to your machine as any other program you run. Containerisation provides portability not watertight sandboxing, and a served Tesseract doesn't check who is calling it, so access control has to come from the network or a proxy in front of it.
 
 ## Examples
 
