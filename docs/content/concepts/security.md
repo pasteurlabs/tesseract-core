@@ -9,7 +9,7 @@ A Tesseract should simply be thought of as a form of code. Building or running o
 
 ## Examples
 
-**Building reads your files.** You clone a Tesseract to try it out, and build it without running it. Its `tesseract_config.yaml` contains:
+**Building reads your files.** You build a third party Tesseract with a `tesseract_config.yaml` that contains:
 
 ```yaml
 build_config:
