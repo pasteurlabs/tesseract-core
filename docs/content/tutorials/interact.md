@@ -26,14 +26,13 @@ result:
 :::{tab-item} CLI
 :sync: cli
 
-The `tesseract-runtime` CLI runs a Tesseract in your current environment, so
-the runtime (`pip install "tesseract-core[runtime]"`) and the Tesseract's
-requirements have to be installed there. Point it at the Tesseract with
-`TESSERACT_API_PATH`:
+`tesseract from-source run` runs a Tesseract straight from its source
+directory, without building a container image. The first time, it builds the
+Tesseract's own environment (its requirements plus the Tesseract runtime) in
+`.tesseract-venv` next to `tesseract_api.py`, and later calls reuse it:
 
 ```bash
-$ export TESSERACT_API_PATH=examples/vectoradd/tesseract_api.py
-$ tesseract-runtime apply @examples/vectoradd/example_inputs.json
+$ tesseract from-source run examples/vectoradd apply @examples/vectoradd/example_inputs.json
 {"result":{"object_type":"array","shape":[3],"dtype":"float64","data":{"buffer":[5.0,7.0,9.0],"encoding":"json"}}}
 ```
 
@@ -48,25 +47,32 @@ For small payloads, you can also pass JSON inline:
 % skip: next "abbreviated payload"
 
 ```bash
-$ tesseract-runtime apply '{"inputs": {"a": ..., "b": ...}}'
+$ tesseract from-source run examples/vectoradd apply '{"inputs": {"a": ..., "b": ...}}'
 ```
+
+Everything after the path goes to `tesseract-runtime`, the command that runs
+inside every Tesseract, in that environment. See its
+[CLI reference](../reference/tesseract-runtime-cli.md) for the available
+commands and options, or `tesseract from-source run examples/vectoradd apply --help`
+for this Tesseract's inputs.
 
 :::
 :::{tab-item} REST API
 :sync: http
 
-With the runtime installed as in the CLI tab, start a server for the Tesseract:
+Start a server for the Tesseract. Like `tesseract from-source run`, this builds
+its environment first if needed, and it runs in the foreground until you stop
+it with Ctrl+C:
 
 % invisible-code-block: bash
 %
-% $ tesseract-runtime serve --port 8080 > /dev/null 2>&1 & echo $! > "$DOC_TMPDIR/serve.pid"
+% $ tesseract from-source serve examples/vectoradd --port 8080 > /dev/null 2>&1 & echo $! > "$DOC_TMPDIR/serve.pid"
 % $ for i in $(seq 60); do curl -sf http://127.0.0.1:8080/health > /dev/null && break; sleep 0.5; done
 
 % skip: next "long-running server, started in the background above"
 
 ```bash
-$ export TESSERACT_API_PATH=examples/vectoradd/tesseract_api.py
-$ tesseract-runtime serve --port 8080
+$ tesseract from-source serve examples/vectoradd --port 8080
 ```
 
 Then, from a second terminal, post to its `/apply` endpoint:
@@ -134,7 +140,7 @@ expect the 3×3 identity matrix:
 :sync: cli
 
 ```bash
-$ tesseract-runtime jacobian @examples/vectoradd/example_jacobian_inputs.json
+$ tesseract from-source run examples/vectoradd jacobian @examples/vectoradd/example_jacobian_inputs.json
 {"result":{"a":{"object_type":"array","shape":[3,3],"dtype":"float64","data":{"buffer":[[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]],"encoding":"json"}}}}
 ```
 
@@ -218,7 +224,7 @@ schema in [OpenAPI](https://swagger.io/specification/) format:
 :sync: cli
 
 ```bash
-$ tesseract-runtime openapi-schema
+$ tesseract from-source run examples/vectoradd openapi-schema
 ```
 
 :::

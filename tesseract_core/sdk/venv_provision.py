@@ -3,8 +3,8 @@
 """Build a Tesseract's Python environment on the host, for ``from_source``.
 
 The host-side counterpart of the ``build_*_venv.sh`` templates run by
-``tesseract build``. Only :func:`resolve_python_executable` and
-:func:`declared_env_and_metadata` are public.
+``tesseract build``. Only :func:`resolve_python_executable`,
+:func:`managed_env_status` and :func:`declared_env_and_metadata` are public.
 """
 
 from __future__ import annotations
@@ -504,7 +504,20 @@ def _build_lock(dest: Path):
             yield  # Released when the file is closed.
 
 
-def resolve_python_executable(api_path: Path) -> Path:
+def managed_env_status(api_path: Path) -> tuple[Path, bool]:
+    """Return the Tesseract's managed environment and whether it is up to date.
+
+    Builds nothing. The environment counts as up to date when it exists and its
+    stamp matches what it would be built from now.
+    """
+    build_config, requirements_file = _declared_requirements(api_path)
+    dest = api_path.parent / _MANAGED_VENV_NAME
+    return dest, _stamp_matches(dest, _expected_stamp(build_config, requirements_file))
+
+
+def resolve_python_executable(
+    api_path: Path, *, sync: bool = True, clear: bool = False
+) -> Path:
     """Return the interpreter of the Tesseract's managed environment, building it if needed.
 
     The environment lives in ``.tesseract-venv`` next to ``tesseract_api.py``.
@@ -512,13 +525,40 @@ def resolve_python_executable(api_path: Path) -> Path:
     ``python_executable`` to ``serve`` to supply your own. When the stamp (a
     digest of the requirements, build settings and runtime source) goes stale,
     the environment is rebuilt from scratch.
+
+    Args:
+        api_path: Path to the ``tesseract_api.py``.
+        sync: If False, use the environment as it is, even if it is out of
+            date, and raise if there is none (like ``uv run --no-sync``).
+        clear: If True, rebuild the environment from scratch even if it is up
+            to date (like ``uv venv --clear``).
     """
     build_config, requirements_file = _declared_requirements(api_path)
     src_dir = api_path.parent
     dest = src_dir / _MANAGED_VENV_NAME
+
+    if not sync:
+        if clear:
+            raise ValueError("`clear` rebuilds the environment, so it needs `sync`.")
+        python_executable = _python_in(dest)
+        if not python_executable.is_file():
+            raise UserError(
+                f"There is no environment for {api_path.name} at {dest} to use "
+                "without building one. Build it first with "
+                f"`tesseract build-venv {src_dir}`."
+            )
+        if not _stamp_matches(dest, _expected_stamp(build_config, requirements_file)):
+            logger.warning(
+                "The environment at %s is out of date (its requirements, build "
+                "settings or the Tesseract runtime have changed since it was "
+                "built), but is used as it is because syncing is disabled.",
+                dest,
+            )
+        return python_executable
+
     stamp = _expected_stamp(build_config, requirements_file)
 
-    if _stamp_matches(dest, stamp):
+    if not clear and _stamp_matches(dest, stamp):
         logger.debug("Serving %s from %s", api_path.name, dest)
         return _python_in(dest)
 
@@ -531,7 +571,7 @@ def resolve_python_executable(api_path: Path) -> Path:
 
     with _build_lock(dest):
         # Another process may have built it while we waited.
-        if _stamp_matches(dest, stamp):
+        if not clear and _stamp_matches(dest, stamp):
             return _python_in(dest)
         return _build(api_path, dest, stamp, build_config, requirements_file)
 
@@ -544,7 +584,13 @@ def _build(
     requirements_file: Path | None,
 ) -> Path:
     """Build the managed environment at `dest` from scratch and stamp it."""
-    logger.info("Building an environment for %s at %s", api_path.name, dest)
+    logger.info(
+        "Building an environment for %s at %s. This is only needed the first "
+        "time, or after its requirements, build settings or the Tesseract "
+        "runtime change.",
+        api_path.name,
+        dest,
+    )
     if build_config.host_credentials:
         logger.warning(
             "build_config.host_credentials only applies to `tesseract build` and "

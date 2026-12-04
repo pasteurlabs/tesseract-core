@@ -64,17 +64,9 @@ $ echo "export TESSERACT_DOCKER_EXECUTABLE=podman" >> ~/.bashrc
 
 (installation-runtime)=
 
-## Runtime installation
+## The Tesseract runtime
 
-The Tesseract Runtime is what serves a Tesseract's endpoints. `Tesseract.from_source` installs it into the Tesseract's own environment for you, so you only need it in your current environment to call `tesseract-runtime` directly, for example to {doc}`check gradients </content/how-to/check-gradients>`, debug, or deploy without containers (see {ref}`running-without-containers`). To install it:
-
-```bash
-$ pip install tesseract-core[runtime]
-```
-
-```{tip}
-Some shells treat `[` and `]` as special characters. If the command above fails, escape them (`tesseract-core\[runtime\]`) or use quotes (`"tesseract-core[runtime]"`).
-```
+The Tesseract Runtime is what serves a Tesseract's endpoints. You do not need to install it yourself: `tesseract build` puts it in every Tesseract image, and `tesseract build-venv`, `tesseract from-source` and `Tesseract.from_source` install it into each Tesseract's own environment, alongside the Tesseract's requirements. Running a Tesseract without containers, for example to {doc}`check gradients </content/how-to/check-gradients>`, debug, or deploy (see {ref}`running-without-containers`), needs [uv](https://docs.astral.sh/uv/) to build that environment, or conda for Tesseracts that declare conda requirements.
 
 (installation-issues)=
 
