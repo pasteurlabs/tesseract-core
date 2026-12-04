@@ -165,8 +165,8 @@ def test_openapi_schema_command(cli, cli_runner):
     assert '"openapi":' in result.stdout
 
 
-def test_apidoc_serves_docs_until_interrupted():
-    """`apidoc` serves /docs on a free port in the foreground until Ctrl+C."""
+def test_apidoc_serves_docs_until_interrupted(free_port):
+    """`apidoc` serves /docs in the foreground until Ctrl+C."""
     if os.name == "nt":
         # Ctrl+C cannot be sent to a single process on Windows, but Ctrl+Break
         # can, to a process group of its own.
@@ -184,7 +184,7 @@ def test_apidoc_serves_docs_until_interrupted():
             return log.read().decode(errors="replace")
 
         proc = subprocess.Popen(
-            ["tesseract-runtime", "apidoc", "--no-browser"],
+            ["tesseract-runtime", "apidoc", "--no-browser", "--port", str(free_port)],
             stdout=log,
             stderr=subprocess.STDOUT,
             **popen_kwargs,
@@ -209,7 +209,7 @@ def test_apidoc_serves_docs_until_interrupted():
                 time.sleep(0.1)
 
             url = match.group(1)
-            assert url.startswith("http://127.0.0.1:")
+            assert url == f"http://127.0.0.1:{free_port}/docs"
             assert docs.status_code == 200
             assert docs.headers["content-type"].startswith("text/html")
             assert "Press Ctrl+C to stop" in output()
