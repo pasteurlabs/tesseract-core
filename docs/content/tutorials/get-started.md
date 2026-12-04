@@ -38,10 +38,10 @@ Download the {download}`Tesseract examples </downloads/examples.zip>` and unpack
 :::{tab-item} CLI
 :sync: cli
 
-`tesseract from-source run` does the same from the command line, building and reusing the same environment:
+`tesseract from-source` does the same from the command line, building and reusing the same environment:
 
 ```bash
-$ tesseract from-source run examples/helloworld apply '{"inputs": {"name": "Osborne"}}'
+$ tesseract from-source apply examples/helloworld '{"inputs": {"name": "Osborne"}}'
 {"greeting":"Hello Osborne!"}
 ```
 

@@ -69,23 +69,26 @@ def test_build_venv_prints_the_interpreter_from_source_uses(helloworld):
     assert "Building an environment" not in result.stderr
 
 
-def test_run_passes_everything_after_the_path_to_the_runtime(helloworld, tmp_path):
+def test_from_source_is_shorthand_for_the_runtime(helloworld, tmp_path):
     payload = json.dumps({"inputs": {"name": "Osborne"}})
 
-    result = tesseract("from-source", "run", helloworld, "apply", payload)
+    result = tesseract("from-source", "apply", helloworld, payload)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"greeting": "Hello Osborne!"}
 
-    # Global runtime options go before the command, as with tesseract-runtime.
+    # Global runtime options go before the command, as with tesseract-runtime,
+    # including flags and repeatable ones; PATH may also name the file.
     result = tesseract(
         "from-source",
-        "run",
-        helloworld / "tesseract_api.py",
         "--output-path",
         tmp_path,
         "--output-file",
         "result.json",
+        "--profiling",
+        "--gpu-transport",
+        "none",
         "apply",
+        helloworld / "tesseract_api.py",
         payload,
     )
     assert result.returncode == 0, result.stderr
@@ -94,11 +97,11 @@ def test_run_passes_everything_after_the_path_to_the_runtime(helloworld, tmp_pat
     }
 
 
-def test_run_exits_with_the_runtimes_exit_code(helloworld):
+def test_from_source_exits_with_the_runtimes_exit_code(helloworld):
     """A failing command fails the same way it would under tesseract-runtime."""
     bad_payload = json.dumps({"inputs": {}})
 
-    result = tesseract("from-source", "run", helloworld, "apply", bad_payload)
+    result = tesseract("from-source", "apply", helloworld, bad_payload)
 
     runtime = subprocess.run(
         [
@@ -118,21 +121,29 @@ def test_run_exits_with_the_runtimes_exit_code(helloworld):
     assert result.returncode == runtime.returncode
 
 
-def test_run_forwards_command_help_but_answers_its_own(helloworld):
+def test_help_is_forwarded_once_there_is_a_tesseract(helloworld):
     # Help for a command comes from the Tesseract, schema included. The runtime
     # keeps stdout for results, so its help arrives on stderr.
-    result = tesseract("from-source", "run", helloworld, "apply", "--help")
+    result = tesseract("from-source", "apply", helloworld, "--help")
     assert result.returncode == 0, result.stderr
     assert "Greet a person" in result.stderr
 
-    # Without a command there is nothing to forward to.
-    result = tesseract("from-source", "run", helloworld, "--help")
+    # Without a PATH there is no Tesseract to ask.
+    result = tesseract("from-source", "apply", "--help")
     assert result.returncode == 0, result.stderr
-    assert "Run a command on a Tesseract from its source" in result.stdout
+    assert "tesseract-runtime" in result.stdout
 
-    result = tesseract("from-source", "run", helloworld)
+    result = tesseract("from-source", "apply")
     assert result.returncode != 0
-    assert "A command to run is required" in result.stderr
+    assert "Missing argument 'PATH'" in result.stderr
+
+
+def test_commands_the_sdk_does_not_know_are_left_to_the_runtime(helloworld):
+    """Nothing about the runtime's commands is hard-coded in the SDK."""
+    result = tesseract("from-source", "no-such-command", helloworld)
+
+    assert result.returncode != 0
+    assert "No such command 'no-such-command'" in result.stderr
 
 
 def test_no_sync_uses_a_stale_environment_and_check_reports_it(helloworld):
@@ -146,10 +157,9 @@ def test_no_sync_uses_a_stale_environment_and_check_reports_it(helloworld):
 
         result = tesseract(
             "from-source",
-            "run",
             "--no-sync",
-            helloworld,
             "apply",
+            helloworld,
             json.dumps({"inputs": {"name": "Stale"}}),
         )
         assert result.returncode == 0, result.stderr
@@ -171,7 +181,7 @@ def test_no_sync_without_an_environment_says_how_to_build_one(tmp_path):
         ignore=shutil.ignore_patterns(".venv", ".tesseract-venv", "__pycache__"),
     )
 
-    result = tesseract("from-source", "run", "--no-sync", src, "apply", "{}")
+    result = tesseract("from-source", "--no-sync", "apply", src, "{}")
 
     assert result.returncode != 0
     assert "tesseract build-venv" in result.stderr

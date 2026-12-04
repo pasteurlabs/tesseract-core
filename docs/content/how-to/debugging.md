@@ -5,7 +5,7 @@ This page covers strategies for interactive development and debugging of Tessera
 ## Running a Tesseract in your current environment
 
 `Tesseract.from_source` and containers run a Tesseract in a separate process.
-To step through it with a debugger, it is usually simpler to import it into your current Python process, which needs the Tesseract's dependencies installed there, or to run one-off commands in the foreground with `tesseract from-source run`.
+To step through it with a debugger, it is usually simpler to import it into your current Python process, which needs the Tesseract's dependencies installed there, or to run one-off commands in the foreground with `tesseract from-source`.
 To attach a debugger to a separate process instead, see [Debug mode](#debug-mode).
 
 ### Importing into the current process
@@ -26,15 +26,15 @@ This approach is particularly useful for:
 - Running unit tests against your Tesseract
 - Debugging with Python debuggers like `pdb` or IDE debuggers
 
-### Using `tesseract from-source run`
+### Using `tesseract from-source`
 
-`tesseract from-source run` calls the same endpoints from the command line, as a single command in the foreground. It runs `tesseract-runtime` in the environment `Tesseract.from_source` uses, building it first if needed:
+`tesseract from-source` calls the same endpoints from the command line, as a single command in the foreground. `tesseract from-source CMD PATH` runs `tesseract-runtime CMD` in the environment `Tesseract.from_source` uses, building it first if needed:
 
 ```bash
-$ tesseract from-source run /path/to/your/tesseract apply '{"inputs": {"name": "Tessie"}}'
+$ tesseract from-source apply /path/to/your/tesseract '{"inputs": {"name": "Tessie"}}'
 ```
 
-Everything after the path is passed to `tesseract-runtime`, so the options below (such as `--profiling`) go there too.
+The runtime's global options below (such as `--profiling`) go before the command, as with `tesseract-runtime`: `tesseract from-source --profiling apply /path/to/your/tesseract ...`.
 
 (debug-mode)=
 

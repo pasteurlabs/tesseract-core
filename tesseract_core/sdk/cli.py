@@ -3,6 +3,8 @@
 # Copyright 2025 Pasteur Labs. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import copy
+import inspect
 import json
 import logging
 import re
@@ -15,8 +17,8 @@ from contextlib import nullcontext
 from enum import Enum
 from logging import getLogger
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Annotated, Any, NoReturn
+from types import SimpleNamespace, UnionType
+from typing import Annotated, Any, Literal, NoReturn, Union, get_args, get_origin
 
 import typer
 from jinja2 import Environment, PackageLoader, StrictUndefined
@@ -678,7 +680,7 @@ def serve(
     `tesseract teardown` needs, and the port.
 
     To serve a Tesseract without building an image, use
-    `tesseract from-source serve` instead.
+    `tesseract from-source serve <path>` instead.
     """
     # Typer passes an empty list for an absent option; None defers to the
     # runtime config.
@@ -1203,7 +1205,7 @@ def run_container(
     in it, and removes the container afterwards.
 
     To execute a command without building an image, use
-    `tesseract from-source run` instead.
+    `tesseract from-source <cmd> <path>` instead.
     """
     cmd: str | None = _enum_to_val(cmd)
     output_format: str | None = _enum_to_val(output_format)
@@ -1433,123 +1435,193 @@ def build_venv(
     typer.echo(_build_venv(src, clear=clear))
 
 
+def _runtime_option_params() -> list[inspect.Parameter]:
+    """The runtime's global options, as parameters of `tesseract from-source`.
+
+    Derived from the runtime config, like the options of `tesseract-runtime`
+    itself, so that the two cannot drift apart. They are only passed through:
+    the runtime validates them, so here it is enough to know which ones are
+    flags, which take a value, and which can be repeated.
+    """
+    from tesseract_core.runtime.config import RuntimeConfig
+
+    params = []
+    for name, field in RuntimeConfig.model_fields.items():
+        if name == "api_path":
+            continue  # That is PATH.
+        annotation = field.annotation
+        if get_origin(annotation) in (Union, UnionType):
+            (annotation,) = (a for a in get_args(annotation) if a is not type(None))
+
+        metavar = None
+        if annotation is bool:
+            option_type, default = bool, False
+        elif get_origin(annotation) is tuple:
+            option_type, default = list[str] | None, None
+            (item,) = (a for a in get_args(annotation) if a is not Ellipsis)
+            if get_origin(item) is Literal:
+                metavar = "<" + "|".join(get_args(item)) + ">"
+        else:
+            option_type, default = str | None, None
+            if get_origin(annotation) is Literal:
+                metavar = "<" + "|".join(get_args(annotation)) + ">"
+
+        flag = "--" + name.replace("_", "-")
+        params.append(
+            inspect.Parameter(
+                name,
+                inspect.Parameter.KEYWORD_ONLY,
+                default=default,
+                annotation=Annotated[
+                    option_type,
+                    typer.Option(
+                        flag,
+                        help="Passed on to `tesseract-runtime`.",
+                        metavar=metavar,
+                        show_default=False,
+                        rich_help_panel="Runtime options",
+                    ),
+                ],
+            )
+        )
+    return params
+
+
+def _runtime_option_tokens(options: dict[str, Any]) -> list[str]:
+    """Turn the given runtime options back into `tesseract-runtime` arguments."""
+    tokens = []
+    for name, value in options.items():
+        flag = "--" + name.replace("_", "-")
+        if value is True:
+            tokens.append(flag)
+        elif isinstance(value, list):
+            for item in value:
+                tokens += [flag, item]
+        elif value not in (None, False):
+            tokens += [flag, value]
+    return tokens
+
+
+def _exec_from_source(
+    path: Annotated[
+        str,
+        typer.Argument(
+            help="The Tesseract's source directory, or its `tesseract_api.py`.",
+            metavar="PATH",
+            show_default=False,
+        ),
+    ],
+    args: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Passed on to the `tesseract-runtime` command as they are.",
+            metavar="ARGS",
+            show_default=False,
+        ),
+    ] = None,
+) -> None:
+    """Run the `tesseract-runtime` command of the same name, in the Tesseract's own environment.
+
+    See `tesseract from-source CMD PATH --help` for what the command takes on
+    this Tesseract.
+    """
+    from .local_client import exec_runtime
+
+    ctx = get_current_context()
+    settings = ctx.parent.obj
+    api_path = engine.resolve_api_path(path)
+    python_executable = _build_venv(api_path, sync=not settings["no_sync"])
+    exec_runtime(
+        api_path,
+        [*settings["runtime_options"], ctx.info_name, *(args or [])],
+        python_executable,
+    )
+
+
+# Built once with Typer, so that it parses, reports errors and renders help
+# like every other command, and handed out under whatever name was asked for.
+_passthrough_template_app = typer.Typer(add_completion=False)
+_passthrough_template_app.command(
+    # Everything after PATH, including options and --help, is the runtime's.
+    context_settings={"allow_interspersed_args": False, "ignore_unknown_options": True},
+)(_exec_from_source)
+_PASSTHROUGH_TEMPLATE = typer.main.get_command(_passthrough_template_app)
+
+
+class _FromSourceGroup(typer.core.TyperGroup):
+    """Accept any command name, and pass it on to `tesseract-runtime`.
+
+    Which commands a Tesseract has is only known to its own runtime (e.g.
+    `jacobian` only exists if the Tesseract implements it), so nothing is
+    checked here: an unknown command is reported by the runtime.
+    """
+
+    def list_commands(self, ctx: typer.Context) -> list[str]:
+        # Documented in the group's help instead; listing them would repeat
+        # the same passthrough help for every command.
+        return []
+
+    def get_command(self, ctx: typer.Context, cmd_name: str) -> Any:
+        command = copy.copy(_PASSTHROUGH_TEMPLATE)
+        command.name = cmd_name
+        return command
+
+
 from_source_app = typer.Typer(
     name="from-source",
-    cls=SpellcheckedTyperGroup,
+    cls=_FromSourceGroup,
     no_args_is_help=True,
+    subcommand_metavar="CMD PATH [ARGS]...",
     help=(
-        "Run or serve a Tesseract from its source, without Docker.\n\n"
-        "The Tesseract runs on this host in its own environment, which is built "
-        "the first time it is needed and whenever its requirements change (see "
-        "`tesseract build-venv`). Unlike a container, it is not isolated: it "
-        "shares this host's filesystem, network and user."
+        "Run a Tesseract from its source, without Docker.\n\n"
+        "`tesseract from-source [RUNTIME_OPTIONS] CMD PATH [ARGS]...` is "
+        "shorthand for `tesseract-runtime [RUNTIME_OPTIONS] CMD [ARGS]...` run "
+        "in the Tesseract's own environment, with `TESSERACT_API_PATH` pointing "
+        "at PATH: its source directory, or its `tesseract_api.py`. The "
+        "environment (the Tesseract's requirements plus the Tesseract runtime) "
+        "is built the first time it is needed and whenever its requirements "
+        "change; see `tesseract build-venv`.\n\n"
+        "CMD is any `tesseract-runtime` command, such as `apply`, `jacobian`, "
+        "`check-gradients`, `test`, `openapi-schema` or `serve`. Run "
+        "`tesseract from-source CMD PATH --help` for what a command takes on "
+        "this Tesseract.\n\n"
+        "Unlike a container, the Tesseract is not isolated: it shares this "
+        "host's filesystem, network and user."
+    ),
+    epilog=(
+        "Examples:\n\n"
+        "  tesseract from-source apply examples/vectoradd @inputs.json\n\n"
+        "  tesseract from-source --output-format json+base64 apply examples/vectoradd @inputs.json\n\n"
+        "  tesseract from-source serve examples/vectoradd --port 8080\n\n"
+        "  tesseract from-source apply examples/vectoradd --help"
     ),
 )
 app.add_typer(from_source_app)
 
-# Everything after PATH is passed through as-is, including options and --help.
-_PASSTHROUGH_SETTINGS = {
-    "allow_interspersed_args": False,
-    "ignore_unknown_options": True,
-}
+
+def _from_source_callback(ctx: typer.Context, **options: Any) -> None:
+    ctx.obj = {
+        "no_sync": options.pop("no_sync"),
+        "runtime_options": _runtime_option_tokens(options),
+    }
 
 
-@from_source_app.command(
-    "run",
-    context_settings=_PASSTHROUGH_SETTINGS,
-    epilog=(
-        "Examples:\n\n"
-        "  tesseract from-source run examples/vectoradd apply @inputs.json\n\n"
-        "  tesseract from-source run examples/vectoradd --output-format json+base64 apply @inputs.json\n\n"
-        "  tesseract from-source run examples/vectoradd apply --help"
-    ),
-)
-def from_source_run(
-    path: SourcePathArgument,
-    runtime_args: Annotated[
-        list[str] | None,
-        typer.Argument(
-            help=(
-                "Passed to `tesseract-runtime` as they are. Global runtime "
-                "options, such as `--output-path`, go before the command."
-            ),
-            metavar="RUNTIME_ARGS",
-            show_default=False,
+_from_source_callback.__signature__ = inspect.Signature(
+    [
+        inspect.Parameter(
+            "ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context
         ),
-    ] = None,
-    no_sync: NoSyncOption = False,
-) -> None:
-    """Run a command on a Tesseract from its source, without Docker.
-
-    Runs `tesseract-runtime` in the Tesseract's environment, building the
-    environment first if needed, with `TESSERACT_API_PATH` pointing at the
-    Tesseract. Everything after PATH is passed to `tesseract-runtime` unchanged.
-    """
-    runtime_args = list(runtime_args or [])
-    if runtime_args in ([], ["--help"], ["-h"]):
-        if runtime_args:
-            typer.echo(get_current_context().get_help())
-            return
-        raise typer.BadParameter(
-            "A command to run is required, for example `apply`. See "
-            f"`tesseract from-source run {path} --help`.",
-            param_hint="CMD",
-        )
-    _exec_from_source(path, runtime_args, no_sync=no_sync)
-
-
-@from_source_app.command("serve", context_settings=_PASSTHROUGH_SETTINGS)
-def from_source_serve(
-    path: SourcePathArgument,
-    serve_args: Annotated[
-        list[str] | None,
-        typer.Argument(
-            help=(
-                "Passed to `tesseract-runtime serve` as they are, such as "
-                "`--port` and `--host`. See "
-                "`tesseract from-source serve PATH --help`."
-            ),
-            metavar="SERVE_ARGS",
-            show_default=False,
+        inspect.Parameter(
+            "no_sync",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=False,
+            annotation=NoSyncOption,
         ),
-    ] = None,
-    no_sync: NoSyncOption = False,
-) -> None:
-    """Serve a Tesseract from its source over HTTP, without Docker.
-
-    Runs `tesseract-runtime serve` in the Tesseract's environment, building the
-    environment first if needed. The server runs in the foreground until
-    stopped with Ctrl+C.
-    """
-    _exec_from_source(path, ["serve", *(serve_args or [])], no_sync=no_sync)
-
-
-def _exec_from_source(path: Path, runtime_args: list[str], *, no_sync: bool) -> None:
-    """Run `tesseract-runtime <runtime_args>` in the Tesseract's environment."""
-    from .local_client import exec_runtime
-
-    api_path = engine.resolve_api_path(path)
-    python_executable = _build_venv(api_path, sync=not no_sync)
-    exec_runtime(api_path, runtime_args, python_executable)
-
-
-from_image_app = typer.Typer(
-    name="from-image",
-    cls=SpellcheckedTyperGroup,
-    no_args_is_help=True,
-    help=(
-        "Run or serve a Tesseract from its container image.\n\n"
-        "The same as `tesseract run`, `tesseract serve` and `tesseract apidoc`, "
-        "named to pair with `tesseract from-source`."
-    ),
+        *_runtime_option_params(),
+    ]
 )
-app.add_typer(from_image_app)
+from_source_app.callback()(_from_source_callback)
 
-# The same commands under a second name, so they cannot drift apart.
-for _name in ("run", "serve", "apidoc"):
-    from_image_app.registered_commands.append(
-        next(c for c in app.registered_commands if c.name == _name)
-    )
 
 # List `build-venv` next to `build` in --help, rather than in definition order.
 _build_venv_command = next(c for c in app.registered_commands if c.name == "build-venv")
