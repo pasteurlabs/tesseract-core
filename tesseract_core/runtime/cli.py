@@ -6,8 +6,8 @@
 import argparse
 import inspect
 import io
+import multiprocessing
 import os
-import signal
 import sys
 import threading
 import time
@@ -491,10 +491,13 @@ def _exit_when_parent_closes(fd: int) -> None:
                 pass
         except OSError:
             pass
-        # Ask uvicorn to stop rather than dying where we stand, so workers are
-        # shut down and the port is released. Not `os.kill`, which on Windows
-        # terminates outright, whatever the signal.
-        signal.raise_signal(signal.SIGTERM)
+        # Nobody is left to wait for a graceful shutdown, so end uvicorn's
+        # workers (our multiprocessing children) and ourselves outright. Its own
+        # shutdown is no option on Windows, where it stops workers with a
+        # CTRL_BREAK_EVENT that does not reliably reach them.
+        for child in multiprocessing.active_children():
+            child.kill()
+        os._exit(1)
 
     threading.Thread(target=watch, daemon=True, name="parent-watch").start()
 
