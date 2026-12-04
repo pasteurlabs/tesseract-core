@@ -72,9 +72,17 @@ def popen_kwargs() -> dict[str, Any]:
     A Ctrl-C in the terminal also reaches the whole foreground group, so its own
     group additionally means the child stops when we say so rather than when the
     terminal does. That is a convenience, not the reason.
+
+    On Windows the child also gets a console of its own (hidden), because
+    console control events cross process groups: uvicorn stops each worker with
+    a CTRL_BREAK_EVENT, which Windows delivers to every process on the console,
+    and on ours that includes the caller.
     """
     if os.name == "nt":
-        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        return {
+            "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP
+            | subprocess.CREATE_NO_WINDOW
+        }
     return {"start_new_session": True}
 
 
