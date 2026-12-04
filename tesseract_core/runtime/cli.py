@@ -29,6 +29,10 @@ import typer
 from pydantic import ValidationError
 from pydantic_core import from_json
 
+# typer vendors its own click (and does not depend on click), so the exceptions
+# must come from the click typer actually runs, not from a separately installed one.
+from typer._click.exceptions import BadParameter, UsageError
+
 import tesseract_core.runtime.experimental
 from tesseract_core.runtime.config import RuntimeConfig, get_config, update_config
 from tesseract_core.runtime.core import (
@@ -52,14 +56,6 @@ from tesseract_core.runtime.testing.finite_differences import (
     CheckGradientsSpec,
     run_gradient_check,
 )
-
-# typer >= 0.26 vendors its own click (and drops the click dependency), so the
-# exceptions must come from the click typer actually runs;
-# fall back to real click on older typer (which still ships it).
-try:
-    from typer._click.exceptions import BadParameter, UsageError
-except ImportError:  # typer < 0.26
-    from click import BadParameter, UsageError
 
 CONFIG_FIELDS = {
     str(field_name): field.annotation

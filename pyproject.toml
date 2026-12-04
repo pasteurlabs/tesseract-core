@@ -9,7 +9,7 @@ requires-python = ">=3.10,<4"
 dependencies = [
     "jinja2",
     "rich",
-    "typer>=0.16",
+    "typer>=0.26.8",
     "pyyaml",
     "pydantic",
     "numpy",

@@ -7824,7 +7824,7 @@ requires-dist = [
     { name = "sybil", marker = "extra == 'dev'" },
     { name = "toml", marker = "extra == 'dev'" },
     { name = "typeguard", marker = "extra == 'dev'" },
-    { name = "typer", specifier = ">=0.16" },
+    { name = "typer", specifier = ">=0.26.8" },
     { name = "typer", marker = "extra == 'dev'", specifier = ">=0.26" },
     { name = "typer", marker = "extra == 'dev'", specifier = ">=0.26.8,<=0.29.3" },
     { name = "typer", marker = "extra == 'docs'", specifier = ">=0.26" },
