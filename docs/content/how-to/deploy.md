@@ -98,4 +98,4 @@ $ export TESSERACT_API_PATH=/path/to/tesseract_api.py
 $ tesseract-runtime serve
 ```
 
-`tesseract-runtime` supports the same endpoints and options as containerized Tesseracts. Run `tesseract-runtime --help` for details. For a complete HPC example, see the [HPC deployment tutorial](https://si-tesseract.discourse.group/t/deploying-and-interacting-with-tesseracts-on-hpc-clusters-using-tesseract-runtime-serve/104).
+`tesseract-runtime` supports the same endpoints and options as containerized Tesseracts. Run `tesseract-runtime --help` for details. To browse the Tesseract's API docs, run `tesseract-runtime apidoc`: like `tesseract apidoc` for an image, it serves the Tesseract on localhost and opens its interactive docs page in your browser (pass `--no-browser` to only print the URL). For a complete HPC example, see the [HPC deployment tutorial](https://si-tesseract.discourse.group/t/deploying-and-interacting-with-tesseracts-on-hpc-clusters-using-tesseract-runtime-serve/104).

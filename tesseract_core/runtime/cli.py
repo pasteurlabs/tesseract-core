@@ -8,8 +8,11 @@ import inspect
 import io
 import os
 import signal
+import socket
 import sys
 import threading
+import time
+import webbrowser
 from collections.abc import Callable, Iterable
 from enum import Enum
 from pathlib import Path
@@ -548,6 +551,63 @@ def serve(
     serve_(host=host, port=port, num_workers=num_workers)
 
 
+def _get_free_port(host: str) -> int:
+    """Ask the OS for a port that is currently free on `host`."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind((host, 0))
+        return s.getsockname()[1]
+
+
+def _open_browser_when_up(url: str, host: str, port: int, timeout: float) -> None:
+    """Open `url` in a browser once something accepts connections on `host:port`."""
+
+    def wait_and_open() -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection((host, port), timeout=1):
+                    break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            return
+        webbrowser.open(url)
+
+    threading.Thread(target=wait_and_open, daemon=True, name="open-browser").start()
+
+
+@app.command("apidoc")
+def apidoc(
+    host: Annotated[str, typer.Option(help="Host IP address")] = "127.0.0.1",
+    port: Annotated[
+        int | None,
+        typer.Option(help="Port number (default: a free port)", show_default=False),
+    ] = None,
+    browser: Annotated[
+        bool,
+        typer.Option(help="Open the browser after serving the OpenAPI schema"),
+    ] = True,
+) -> None:
+    """Serve the OpenAPI docs for this Tesseract and open them in a browser."""
+    if port is None:
+        port = _get_free_port(host)
+    config = get_config()
+    label = config.name
+    if label == RuntimeConfig.model_fields["name"].default:
+        # No name configured (e.g. not built into an image), so show the API path
+        label = str(config.api_path)
+    url = f"http://{host}:{port}/docs"
+    print(
+        f"Serving OpenAPI docs for Tesseract {label} at {url}",
+        file=sys.stderr,
+        flush=True,
+    )
+    print("  Press Ctrl+C to stop", file=sys.stderr, flush=True)
+    if browser:
+        _open_browser_when_up(url, host, port, timeout=60)
+    serve(host=host, port=port)
+
+
 def _create_user_defined_cli_command(
     app: typer.Typer, user_function: Callable, out_stream: io.TextIOBase | None
 ) -> None:
@@ -757,9 +817,9 @@ def main() -> None:
         # Attach the debugger before the Tesseract API is imported below (during
         # command registration) so module-level code can be debugged too. The
         # command isn't parsed yet, so we inspect argv directly (like
-        # `_configure_required_file_load` above): `serve` launches its own
+        # `_configure_required_file_load` above): `serve` and `apidoc` launch their own
         # non-blocking debugger and must not block, and help should not block.
-        skip_debug_wait_args = {"serve", "-h", "--help"}
+        skip_debug_wait_args = {"serve", "apidoc", "-h", "--help"}
         config = get_config()
         if config.debug and not skip_debug_wait_args.intersection(sys.argv):
             _start_debug_server(
