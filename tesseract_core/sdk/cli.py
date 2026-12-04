@@ -67,10 +67,18 @@ docker_client = CLIDockerClient()
 
 
 class SpellcheckedTyperGroup(typer.core.TyperGroup):
-    """A Typer group that suggests similar commands if a command is not found."""
+    """A Typer group that suggests similar commands if a command is not found.
+
+    Only needed on typer < 0.20; newer typer suggests close matches itself
+    (``suggest_commands``, on by default), so we defer to it to avoid
+    printing the suggestion twice.
+    """
 
     def get_command(self, ctx: Context, invoked_command: str) -> Any:
         """Get a command from the Typer group, suggesting similar commands if the command is not found."""
+        if hasattr(self, "suggest_commands"):
+            return super().get_command(ctx, invoked_command)
+
         import difflib
 
         possible_commands = self.list_commands(ctx)

@@ -21,6 +21,7 @@ def test_suggestion_on_misspelled_command(cli_runner):
     assert result.exit_code == 2, result.stdout
     assert "No such command 'innit'." in result.stderr
     assert "Did you mean 'init'?" in result.stderr
+    assert result.stderr.count("Did you mean") == 1, result.stderr
 
     result = cli_runner.invoke(cli, ["wellbloodygreatinnit"], catch_exceptions=False)
     assert result.exit_code == 2, result.stdout

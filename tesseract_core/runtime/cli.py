@@ -54,13 +54,12 @@ from tesseract_core.runtime.testing.finite_differences import (
 )
 
 # typer >= 0.26 vendors its own click (and drops the click dependency), so the
-# Context type and exceptions must come from the click typer actually runs;
+# exceptions must come from the click typer actually runs;
 # fall back to real click on older typer (which still ships it).
 try:
-    from typer._click.core import Context
     from typer._click.exceptions import BadParameter, UsageError
 except ImportError:  # typer < 0.26
-    from click import BadParameter, Context, UsageError
+    from click import BadParameter, UsageError
 
 CONFIG_FIELDS = {
     str(field_name): field.annotation
@@ -80,29 +79,8 @@ def _enum_to_val(val: Any) -> Any:
     return val
 
 
-class SpellcheckedTyperGroup(typer.core.TyperGroup):
-    """A Typer group that suggests similar commands if a command is not found."""
-
-    def get_command(self, ctx: Context, invoked_command: str) -> Any:
-        """Get a command from the Typer group, suggesting similar commands if the command is not found."""
-        import difflib
-
-        possible_commands = self.list_commands(ctx)
-        if invoked_command not in possible_commands:
-            close_match = difflib.get_close_matches(
-                invoked_command, possible_commands, n=1, cutoff=0.6
-            )
-            if close_match:
-                raise UsageError(
-                    f"No such command '{invoked_command}'. Did you mean '{close_match[0]}'?",
-                    ctx,
-                )
-        return super().get_command(ctx, invoked_command)
-
-
 app = typer.Typer(
     name="tesseract-runtime",
-    cls=SpellcheckedTyperGroup,
     no_args_is_help=True,
     help="Invoke the Tesseract runtime.",
     invoke_without_command=True,
