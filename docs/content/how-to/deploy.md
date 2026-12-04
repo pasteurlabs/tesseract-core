@@ -85,17 +85,12 @@ $ az acr login --name <registry-name>
 
 ## Deploying without a container engine
 
-If no container engine is available, deploy with the `tesseract-runtime` CLI, the same command that runs inside Tesseract containers. `tesseract-runtime serve` provides the same functionality as `tesseract serve` and `docker run myimage serve`, and can be queried the same way (e.g., with `curl` or via [`Tesseract.from_url`](#Tesseract.from_url) in the Python SDK).
-
-It needs a Python environment with the runtime and the Tesseract's dependencies:
-
-1. [Install tesseract-core](installation-runtime) with the runtime extra.
-2. Install the Tesseract's dependencies: `pip install -r tesseract_requirements.txt`
-3. Set `TESSERACT_API_PATH` to point to your `tesseract_api.py`.
+If no container engine is available, serve the Tesseract from its source with `tesseract from-source serve`. It builds the Tesseract's environment on the host (its requirements plus the Tesseract runtime, which needs [uv](https://docs.astral.sh/uv/) or, for conda Tesseracts, conda), and runs `tesseract-runtime serve`, the same command that runs inside Tesseract containers, in it. It provides the same functionality as `tesseract serve` and `docker run myimage serve`, and can be queried the same way (e.g., with `curl` or via [`Tesseract.from_url`](#Tesseract.from_url) in the Python SDK):
 
 ```bash
-$ export TESSERACT_API_PATH=/path/to/tesseract_api.py
-$ tesseract-runtime serve
+$ tesseract from-source serve /path/to/tesseract --host 0.0.0.0 --port 8000
 ```
 
-`tesseract-runtime` supports the same endpoints and options as containerized Tesseracts. Run `tesseract-runtime --help` for details. or to view a Tesseract's API docs in your browser, run `tesseract-runtime apidoc`. For a complete HPC example, see the [HPC deployment tutorial](https://si-tesseract.discourse.group/t/deploying-and-interacting-with-tesseracts-on-hpc-clusters-using-tesseract-runtime-serve/104).
+Unlike `tesseract serve`, it runs in the foreground until stopped. Where the machine that serves the Tesseract has no network access, as on many HPC compute nodes, build the environment beforehand with `tesseract build-venv /path/to/tesseract` (e.g., on a login node), and pass `--no-sync` so that serving never tries to build it.
+
+The server supports the same endpoints and options as containerized Tesseracts. Run `tesseract from-source serve /path/to/tesseract --help` for details. To view a Tesseract's API docs in your browser, run `tesseract from-source apidoc /path/to/tesseract`. For a complete HPC example, see the [HPC deployment tutorial](https://si-tesseract.discourse.group/t/deploying-and-interacting-with-tesseracts-on-hpc-clusters-using-tesseract-runtime-serve/104).
