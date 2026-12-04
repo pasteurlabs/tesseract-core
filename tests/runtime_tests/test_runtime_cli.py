@@ -4,8 +4,12 @@
 import copy
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 import traceback
 from copy import deepcopy
 from pathlib import Path
@@ -14,6 +18,7 @@ import boto3
 import fsspec
 import numpy as np
 import pytest
+import requests
 from moto.server import ThreadedMotoServer
 
 from tesseract_core.runtime.cli import _add_user_commands_to_cli
@@ -158,6 +163,73 @@ def test_openapi_schema_command(cli, cli_runner):
     result = cli_runner.invoke(cli, ["openapi-schema"])
     assert result.exit_code == 0, result.stderr
     assert '"openapi":' in result.stdout
+
+
+def test_apidoc_serves_docs_until_interrupted(free_port):
+    """`apidoc` serves /docs in the foreground until Ctrl+C."""
+    if os.name == "nt":
+        # Ctrl+C cannot be sent to a single process on Windows, but Ctrl+Break
+        # can, to a process group of its own.
+        popen_kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        interrupt = signal.CTRL_BREAK_EVENT
+    else:
+        popen_kwargs = {}
+        interrupt = signal.SIGINT
+
+    # A file rather than a pipe, so an undrained pipe cannot block the server
+    with tempfile.TemporaryFile() as log:
+
+        def output():
+            log.seek(0)
+            return log.read().decode(errors="replace")
+
+        proc = subprocess.Popen(
+            ["tesseract-runtime", "apidoc", "--no-browser", "--port", str(free_port)],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            **popen_kwargs,
+        )
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                assert proc.poll() is None, f"apidoc exited early:\n{output()}"
+                assert time.monotonic() < deadline, f"apidoc not up:\n{output()}"
+                match = re.search(
+                    r"Serving OpenAPI docs for Tesseract .* at (\S+/docs)", output()
+                )
+                if match:
+                    try:
+                        docs = requests.get(match.group(1), timeout=1)
+                        break
+                    except (
+                        requests.exceptions.ConnectionError,
+                        requests.exceptions.Timeout,
+                    ):
+                        pass
+                time.sleep(0.1)
+
+            url = match.group(1)
+            assert url == f"http://127.0.0.1:{free_port}/docs"
+            assert docs.status_code == 200
+            assert docs.headers["content-type"].startswith("text/html")
+            assert "Press Ctrl+C to stop" in output()
+            schema = requests.get(url.replace("/docs", "/openapi.json"), timeout=5)
+            assert "/apply" in schema.json()["paths"]
+
+            proc.send_signal(interrupt)
+            returncode = proc.wait(timeout=30)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+        assert "Finished server process" in output(), output()
+        if os.name != "nt":
+            # Windows reports a process ended by Ctrl+Break as such, whatever
+            # it does on the way out.
+            assert returncode == 0, output()
+        with pytest.raises(requests.exceptions.ConnectionError):
+            requests.get(url, timeout=1)
 
 
 def test_abstract_eval_command(cli, cli_runner):
@@ -612,6 +684,7 @@ def test_suggestion_on_misspelled_command(cli, cli_runner):
     assert result.exit_code == 2, result.stdout
     assert "No such command 'aply'." in result.stderr
     assert "Did you mean 'apply'?" in result.stderr
+    assert result.stderr.count("Did you mean") == 1, result.stderr
 
     result = cli_runner.invoke(cli, ["applecomputersinc"], catch_exceptions=False)
     assert result.exit_code == 2, result.stdout

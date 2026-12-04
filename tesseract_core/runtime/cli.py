@@ -10,6 +10,8 @@ import os
 import signal
 import sys
 import threading
+import time
+import webbrowser
 from collections.abc import Callable, Iterable
 from enum import Enum
 from pathlib import Path
@@ -25,9 +27,14 @@ from typing import (
     get_origin,
 )
 
+import requests
 import typer
 from pydantic import ValidationError
 from pydantic_core import from_json
+
+# typer vendors its own click (and does not depend on click), so the exceptions
+# must come from the click typer actually runs, not from a separately installed one.
+from typer._click.exceptions import BadParameter, UsageError
 
 import tesseract_core.runtime.experimental
 from tesseract_core.runtime.config import RuntimeConfig, get_config, update_config
@@ -53,15 +60,6 @@ from tesseract_core.runtime.testing.finite_differences import (
     run_gradient_check,
 )
 
-# typer >= 0.26 vendors its own click (and drops the click dependency), so the
-# Context type and exceptions must come from the click typer actually runs;
-# fall back to real click on older typer (which still ships it).
-try:
-    from typer._click.core import Context
-    from typer._click.exceptions import BadParameter, UsageError
-except ImportError:  # typer < 0.26
-    from click import BadParameter, Context, UsageError
-
 CONFIG_FIELDS = {
     str(field_name): field.annotation
     for field_name, field in RuntimeConfig.model_fields.items()
@@ -80,29 +78,8 @@ def _enum_to_val(val: Any) -> Any:
     return val
 
 
-class SpellcheckedTyperGroup(typer.core.TyperGroup):
-    """A Typer group that suggests similar commands if a command is not found."""
-
-    def get_command(self, ctx: Context, invoked_command: str) -> Any:
-        """Get a command from the Typer group, suggesting similar commands if the command is not found."""
-        import difflib
-
-        possible_commands = self.list_commands(ctx)
-        if invoked_command not in possible_commands:
-            close_match = difflib.get_close_matches(
-                invoked_command, possible_commands, n=1, cutoff=0.6
-            )
-            if close_match:
-                raise UsageError(
-                    f"No such command '{invoked_command}'. Did you mean '{close_match[0]}'?",
-                    ctx,
-                )
-        return super().get_command(ctx, invoked_command)
-
-
 app = typer.Typer(
     name="tesseract-runtime",
-    cls=SpellcheckedTyperGroup,
     no_args_is_help=True,
     help="Invoke the Tesseract runtime.",
     invoke_without_command=True,
@@ -548,6 +525,50 @@ def serve(
     serve_(host=host, port=port, num_workers=num_workers)
 
 
+def _open_browser_when_healthy(base_url: str, timeout: float) -> None:
+    """Open the docs page of the server at `base_url` once it answers /health."""
+
+    def wait_and_open() -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                if requests.get(f"{base_url}/health", timeout=1).ok:
+                    webbrowser.open(f"{base_url}/docs")
+                    return
+            except requests.RequestException:
+                pass
+            time.sleep(0.1)
+
+    threading.Thread(target=wait_and_open, daemon=True, name="open-browser").start()
+
+
+@app.command("apidoc")
+def apidoc(
+    host: Annotated[str, typer.Option(help="Host IP address")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port number")] = 8000,
+    browser: Annotated[
+        bool,
+        typer.Option(help="Open the browser after serving the OpenAPI schema"),
+    ] = True,
+) -> None:
+    """Serve the OpenAPI docs for this Tesseract and open them in a browser."""
+    config = get_config()
+    # A server bound to all interfaces is reached on this host through
+    # loopback; 0.0.0.0 itself is not a connectable address on Windows.
+    local_host = "127.0.0.1" if host == "0.0.0.0" else host
+    base_url = f"http://{local_host}:{port}"
+    print(
+        f"Serving OpenAPI docs for Tesseract {config.name} ({config.api_path}) "
+        f"at {base_url}/docs",
+        file=sys.stderr,
+        flush=True,
+    )
+    print("  Press Ctrl+C to stop", file=sys.stderr, flush=True)
+    if browser:
+        _open_browser_when_healthy(base_url, timeout=60)
+    serve(host=host, port=port)
+
+
 def _create_user_defined_cli_command(
     app: typer.Typer, user_function: Callable, out_stream: io.TextIOBase | None
 ) -> None:
@@ -757,9 +778,9 @@ def main() -> None:
         # Attach the debugger before the Tesseract API is imported below (during
         # command registration) so module-level code can be debugged too. The
         # command isn't parsed yet, so we inspect argv directly (like
-        # `_configure_required_file_load` above): `serve` launches its own
+        # `_configure_required_file_load` above): `serve` and `apidoc` launch their own
         # non-blocking debugger and must not block, and help should not block.
-        skip_debug_wait_args = {"serve", "-h", "--help"}
+        skip_debug_wait_args = {"serve", "apidoc", "-h", "--help"}
         config = get_config()
         if config.debug and not skip_debug_wait_args.intersection(sys.argv):
             _start_debug_server(
