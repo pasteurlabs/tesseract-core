@@ -3,8 +3,9 @@
 """Build a Tesseract's Python environment on the host, for ``from_source``.
 
 The host-side counterpart of the ``build_*_venv.sh`` templates run by
-``tesseract build``. Only :func:`resolve_python_executable` and
-:func:`declared_env_and_metadata` are public.
+``tesseract build``. Public: :func:`acquire_environment`,
+:func:`hold_environment` and the :class:`ManagedEnvironment` they return,
+:func:`resolve_python_executable` and :func:`declared_env_and_metadata`.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -24,6 +26,7 @@ from typing import Any
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
+from typing_extensions import Self
 
 from .._deprecations import DEFAULT_BASE_IMAGE_CHANGE
 from .api_parse import DEFAULT_PYTHON, ValidationError, get_config
@@ -36,6 +39,7 @@ from .engine import (
     parse_requirements,
 )
 from .exceptions import UserError
+from .file_lock import LockedFile, lock_file
 
 logger = logging.getLogger("tesseract")
 
@@ -51,7 +55,7 @@ _SCRUBBED_INSTALL_VARS = ("PIP_TARGET", "PIP_PREFIX", "PIP_ROOT", "PIP_USER")
 # Deliberately not `.venv`: that one is the user's, and we neither read nor write it.
 _MANAGED_VENV_NAME = ".tesseract-venv"
 
-# Digest of what the environment was built from; see resolve_python_executable.
+# Digest of what the environment was built from; see acquire_environment.
 _STAMP_NAME = ".tesseract-stamp.json"
 
 
@@ -149,15 +153,18 @@ def _expected_stamp(build_config: Any, requirements_file: Path | None) -> str:
     return digest.hexdigest()
 
 
-def _stamp_matches(dest: Path, stamp: str) -> bool:
-    """Whether there is an environment at `dest` stamped with `stamp`."""
-    if not _python_in(dest).is_file():
-        return False
+def _read_stamp(dest: Path) -> str | None:
+    """The digest the environment at `dest` was stamped with, if any."""
     try:
         stamped = json.loads((dest / _STAMP_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return False
-    return stamped.get("digest") == stamp
+        return None
+    return stamped.get("digest")
+
+
+def _stamp_matches(dest: Path, stamp: str) -> bool:
+    """Whether there is an environment at `dest` stamped with `stamp`."""
+    return _python_in(dest).is_file() and _read_stamp(dest) == stamp
 
 
 def _write_stamp(dest: Path, stamp: str) -> None:
@@ -473,54 +480,193 @@ def declared_env_and_metadata(
 
 
 @contextlib.contextmanager
-def _build_lock(dest: Path):
-    """Hold an exclusive, cross-process lock for building `dest`.
+def _build_lock(root: Path):
+    """Hold an exclusive, cross-process lock for building in `root`.
 
-    The lock file lives in the temp dir, keyed on `dest`, so nothing is left
+    The lock file lives in the temp dir, keyed on `root`, so nothing is left
     in the Tesseract's directory.
     """
-    key = hashlib.sha256(str(dest.resolve()).encode()).hexdigest()[:16]
+    key = hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
     lock_path = Path(tempfile.gettempdir()) / f"tesseract-venv-{key}.lock"
-    with open(lock_path, "a+b") as handle:
-        if os.name == "nt":
-            import msvcrt
+    with lock_file(lock_path, shared=False):
+        yield
 
-            handle.seek(0)
-            while True:
-                try:
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-                    break
-                except OSError:
-                    pass  # LK_LOCK gives up after ~10s; keep waiting.
-            try:
-                yield
-            finally:
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+class ManagedEnvironment:
+    """A managed environment, held in use so that it is not deleted.
+
+    Returned by :func:`acquire_environment` and :func:`hold_environment`. It
+    holds a shared lock that keeps the environment from being pruned, so hold
+    it for as long as anything runs from the environment and :meth:`release`
+    it after. It is also released when garbage collected, and by the OS when
+    the process exits.
+    """
+
+    def __init__(self, python_executable: Path, lock: LockedFile | None) -> None:
+        self.python_executable = python_executable
+        self._lock = lock
+
+    @property
+    def lock_fd(self) -> int | None:
+        """The descriptor the lock is held through; None once released, or if nothing is held.
+
+        On POSIX, ``os.set_inheritable(lock_fd, True)`` before ``os.execve``
+        keeps the environment held by the program exec'd into, for as long as
+        it runs: a ``flock`` lock belongs to the open file, not the process.
+        """
+        return None if self._lock is None else self._lock.fd
+
+    def release(self) -> None:
+        """Let the environment be pruned again. Safe to call more than once."""
+        if self._lock is not None:
+            self._lock.release()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.release()
+
+
+# Inside _MANAGED_VENV_NAME:
+#
+#   <stamp[:16]>/       One environment per stamp, so that a stale environment
+#                       is a different directory rather than one rebuilt in
+#                       place. Complete once _STAMP_NAME is written, last.
+#   <stamp[:16]>.lock   Held shared by every process that runs from the
+#                       environment, and exclusive by whoever prunes it.
+#   current             Names the environment built most recently.
+_CURRENT_NAME = "current"
+_ENV_DIR_NAME = re.compile(r"[0-9a-f]{16}")
+
+# Present at the top of _MANAGED_VENV_NAME when the environment was built
+# straight into it, as SDKs before the layout above did.
+_LEGACY_MARKERS = ("pyvenv.cfg", "conda-meta", "bin", "Scripts", _STAMP_NAME)
+
+
+def _environment_dir(root: Path, stamp: str) -> Path:
+    """Where the environment stamped `stamp` lives."""
+    return root / stamp[:16]
+
+
+def _in_use_lock_path(env_dir: Path) -> Path:
+    """The lock file held by processes running from `env_dir`.
+
+    Beside the environment rather than in it, so that deleting the environment
+    never deletes the lock, and Windows can delete the directory while the lock
+    file is open.
+    """
+    return env_dir.with_name(f"{env_dir.name}.lock")
+
+
+def _hold_if_built(env_dir: Path, stamp: str) -> ManagedEnvironment | None:
+    """Hold the environment at `env_dir` if it is complete and stamped `stamp`.
+
+    Locks first and checks after: an environment is only pruned under an
+    exclusive lock, so one that is still there once we hold a shared lock stays
+    there until we let go. Checking first as well only saves creating a lock
+    file for an environment that does not exist.
+    """
+    if not _stamp_matches(env_dir, stamp):
+        return None
+    try:
+        lock = lock_file(_in_use_lock_path(env_dir), shared=True)
+    except PermissionError:
+        # We cannot create the lock file, so this is someone else's directory.
+        # Use the environment unheld, as before locks existed.
+        logger.debug("Cannot lock %s; using it without holding it", env_dir)
+        lock = None
+    if not _stamp_matches(env_dir, stamp):
+        # Pruned while we waited for the lock.
+        if lock is not None:
+            lock.release()
+        return None
+    return ManagedEnvironment(_python_in(env_dir), lock)
+
+
+def _remove_legacy_layout(root: Path) -> None:
+    """Delete an environment built straight into `root` by an older SDK.
+
+    Older SDKs took no locks, so there is no telling whether a Tesseract they
+    served still runs from it. It is deleted anyway, as those SDKs did themselves
+    whenever it went stale.
+    """
+    if any((root / marker).exists() for marker in _LEGACY_MARKERS):
+        logger.info(
+            "Removing the environment in %s, built by an older version of Tesseract",
+            root,
+        )
+        shutil.rmtree(root)
+
+
+def _write_current(root: Path, env_dir: Path) -> None:
+    """Point `current` at `env_dir`, replacing it atomically."""
+    temporary = root / f"{_CURRENT_NAME}.{os.getpid()}.tmp"
+    temporary.write_text(env_dir.name, encoding="utf-8")
+    os.replace(temporary, root / _CURRENT_NAME)
+
+
+def _prune(root: Path, keep: Path) -> None:
+    """Delete the environments in `root`, except `keep`, that nothing runs from.
+
+    Anything running from an environment holds a shared lock on its lock file,
+    so one we can lock exclusively without waiting is not in use. A lock file
+    whose environment is already gone is removed the same way. Failures are
+    left for the next build to retry: pruning must never fail a build.
+    """
+    names = {entry.name.removesuffix(".lock") for entry in root.iterdir()}
+    for name in sorted(names):
+        if name == keep.name or not _ENV_DIR_NAME.fullmatch(name):
+            continue
+        env_dir = root / name
+        try:
+            lock = lock_file(_in_use_lock_path(env_dir), shared=False, blocking=False)
+        except OSError as e:
+            logger.debug("Could not lock %s to prune it: %s", env_dir, e)
+            continue
+        if lock is None:
+            logger.debug("Not pruning %s, which is in use", env_dir)
+            continue
+        try:
+            if env_dir.exists():
+                # Unstamp first, so that a deletion failing partway leaves an
+                # incomplete environment, which nothing uses, rather than a
+                # broken one that still looks complete.
+                (env_dir / _STAMP_NAME).unlink(missing_ok=True)
+                logger.debug("Pruning %s", env_dir)
+                shutil.rmtree(env_dir)
+        except OSError as e:
+            logger.debug("Could not prune %s: %s", env_dir, e)
+            lock.release()
         else:
-            import fcntl
-
-            fcntl.flock(handle, fcntl.LOCK_EX)
-            yield  # Released when the file is closed.
+            lock.release(unlink=True)
 
 
-def resolve_python_executable(api_path: Path) -> Path:
-    """Return the interpreter of the Tesseract's managed environment, building it if needed.
+def acquire_environment(api_path: Path) -> ManagedEnvironment:
+    """Build the Tesseract's managed environment if needed, and hold it in use.
 
-    The environment lives in ``.tesseract-venv`` next to ``tesseract_api.py``.
+    Environments live in ``.tesseract-venv`` next to ``tesseract_api.py``, one
+    per stamp: a digest of the requirements, build settings and runtime source.
     Neither ``sys.executable`` nor a user's ``.venv`` is ever used; pass
-    ``python_executable`` to ``serve`` to supply your own. When the stamp (a
-    digest of the requirements, build settings and runtime source) goes stale,
-    the environment is rebuilt from scratch.
+    ``python_executable`` to ``serve`` to supply your own.
+
+    When the stamp goes stale, a new environment is built from scratch beside
+    the old one, which a running Tesseract may still be using. After a build,
+    the environments nobody holds are deleted, so hold the returned one for as
+    long as anything runs from it.
+
+    The layout inside ``.tesseract-venv`` is internal; do not rely on it.
     """
     build_config, requirements_file = _declared_requirements(api_path)
     src_dir = api_path.parent
-    dest = src_dir / _MANAGED_VENV_NAME
+    root = src_dir / _MANAGED_VENV_NAME
     stamp = _expected_stamp(build_config, requirements_file)
+    env_dir = _environment_dir(root, stamp)
 
-    if _stamp_matches(dest, stamp):
-        logger.debug("Serving %s from %s", api_path.name, dest)
-        return _python_in(dest)
+    held = _hold_if_built(env_dir, stamp)
+    if held is not None:
+        logger.debug("Serving %s from %s", api_path.name, env_dir)
+        return held
 
     if not os.access(src_dir, os.W_OK):
         raise UserError(
@@ -529,11 +675,66 @@ def resolve_python_executable(api_path: Path) -> Path:
             "interpreter that already has what the Tesseract needs."
         )
 
-    with _build_lock(dest):
+    with _build_lock(root):
         # Another process may have built it while we waited.
-        if _stamp_matches(dest, stamp):
-            return _python_in(dest)
-        return _build(api_path, dest, stamp, build_config, requirements_file)
+        held = _hold_if_built(env_dir, stamp)
+        if held is not None:
+            return held
+
+        _remove_legacy_layout(root)
+        _build(api_path, env_dir, stamp, build_config, requirements_file)
+        _write_current(root, env_dir)
+        # Held before pruning, and before letting go of the build lock, so that
+        # no other process's pruning can take it either.
+        held = _hold_if_built(env_dir, stamp)
+        if held is None:
+            raise RuntimeError(f"The environment just built at {env_dir} is gone")
+        _prune(root, keep=env_dir)
+    return held
+
+
+def hold_environment(python_executable: str | Path) -> ManagedEnvironment:
+    """Hold the managed environment an interpreter belongs to, if it belongs to one.
+
+    For callers given an interpreter rather than a ``tesseract_api.py``, such
+    as one from :func:`resolve_python_executable`. An interpreter outside any
+    managed environment (one the user supplied) gets a holder that holds
+    nothing.
+
+    Raises:
+        RuntimeError: if the interpreter's managed environment has been deleted.
+    """
+    python_executable = Path(os.path.abspath(python_executable))
+    env_dir = python_executable.parent.parent
+    is_managed = env_dir.parent.name == _MANAGED_VENV_NAME and bool(
+        _ENV_DIR_NAME.fullmatch(env_dir.name)
+    )
+    if not is_managed:
+        return ManagedEnvironment(python_executable, None)
+
+    stamp = _read_stamp(env_dir)
+    held = None if stamp is None else _hold_if_built(env_dir, stamp)
+    if held is None:
+        raise RuntimeError(
+            f"The environment of {python_executable} has been deleted, because "
+            "a newer one was built. Resolve the environment again."
+        )
+    held.python_executable = python_executable
+    return held
+
+
+def resolve_python_executable(api_path: Path) -> Path:
+    """Return the interpreter of the Tesseract's managed environment, building it if needed.
+
+    Like :func:`acquire_environment`, but without holding the environment:
+    once a newer one has been built for this Tesseract, the environment
+    returned may be deleted at any time, even while something runs from it.
+    Prefer :func:`acquire_environment`, or :func:`hold_environment` on the
+    result.
+    """
+    environment = acquire_environment(api_path)
+    environment.release()
+    return environment.python_executable
 
 
 def _build(
@@ -542,7 +743,7 @@ def _build(
     stamp: str,
     build_config: Any,
     requirements_file: Path | None,
-) -> Path:
+) -> None:
     """Build the managed environment at `dest` from scratch and stamp it."""
     logger.info("Building an environment for %s at %s", api_path.name, dest)
     if build_config.host_credentials:
@@ -551,16 +752,17 @@ def _build(
             "is ignored here; authenticated hosts must be reachable with your own "
             "credentials (e.g. ~/.netrc, a keyring, or UV_INDEX_* variables)."
         )
-    # Installing over the old environment would keep packages no longer declared.
+    # Anything already here is unstamped: a build that did not finish, or a
+    # pruning that failed partway. Nothing runs from it, since using an
+    # environment means finding its stamp. Installing over it would keep
+    # whatever it got as far as installing.
     if dest.exists():
         shutil.rmtree(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
 
     if build_config.requirements.provider == "conda":
-        python_executable = _build_conda_env(
-            dest, requirements_file, build_config.build_env
-        )
+        _build_conda_env(dest, requirements_file, build_config.build_env)
     else:
-        python_executable = _build_pip_venv(dest, build_config, requirements_file)
+        _build_pip_venv(dest, build_config, requirements_file)
 
     _write_stamp(dest, stamp)
-    return python_executable

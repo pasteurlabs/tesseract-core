@@ -142,10 +142,10 @@ From Python, pass the test case to the `test` method, which raises an `Assertion
 ...     helloworld.test(test_case)
 ```
 
-From the command line, use `tesseract-runtime test` and pass the file with the `@` prefix. The environment that `from_source` created includes `tesseract-runtime`, which loads `tesseract_api.py` from the current directory unless `TESSERACT_API_PATH` says otherwise:
+From the command line, use `tesseract-runtime test` and pass the file with the `@` prefix. It needs `tesseract-core[runtime]` and the Tesseract's requirements installed in the active environment (see [Using `tesseract-runtime`](debugging-tesseract-runtime)), and loads `tesseract_api.py` from the current directory unless `TESSERACT_API_PATH` says otherwise:
 
 ```bash
-$ .tesseract-venv/bin/tesseract-runtime test @test_cases/test_apply.json
+$ tesseract-runtime test @test_cases/test_apply.json
 {"status":"passed","message":"","endpoint":"apply"}
 ```
 
