@@ -42,8 +42,8 @@ def _has_cuda_device() -> bool:
 def _process_alive(pid: int) -> bool:
     """Whether `pid` still exists, without reaping or signalling it.
 
-    Not `os.kill(pid, 0)` on Windows, where any signal but the console ones
-    terminates the process outright: asking would be the answer.
+    Use `tasklist` on Windows, where any signal but the console ones
+    terminates the process outright.
     """
     if os.name == "nt":
         listed = subprocess.run(
@@ -62,7 +62,7 @@ def _process_alive(pid: int) -> bool:
 
 
 def _kill_pid(pid: int) -> None:
-    """Kill `pid` outright, as `Popen.kill` would were it ours."""
+    """Kill `pid` outright using SIGKILL."""
     # `signal.SIGKILL` does not exist on Windows, where `os.kill` terminates the
     # process whatever the signal.
     try:

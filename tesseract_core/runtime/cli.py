@@ -491,8 +491,8 @@ def _exit_when_parent_closes(fd: int) -> None:
                 pass
         except OSError:
             pass
-        # Nobody is left to wait for a graceful shutdown, so end uvicorn's
-        # workers (our multiprocessing children) and ourselves outright. Its own
+        # Nobody is left to wait for a graceful shutdown, so we kill uvicorn's
+        # workers (our multiprocessing children) before exiting. Uvicorn's own
         # shutdown is no option on Windows, where it stops workers with a
         # CTRL_BREAK_EVENT that does not reliably reach them.
         for child in multiprocessing.active_children():
