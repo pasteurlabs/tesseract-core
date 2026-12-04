@@ -57,6 +57,10 @@ _LOG_RELEASE_TIMEOUT = 2.0
 # The Windows error for touching a file another process has open.
 _ERROR_SHARING_VIOLATION = 32
 
+# A child's stdin is always fd 0: `subprocess` puts it there on POSIX, and on
+# Windows the C runtime maps the standard input handle to it at startup.
+_CHILD_STDIN_FD = 0
+
 
 def popen_kwargs() -> dict[str, Any]:
     """Platform-specific options to isolate a child in its own process group.
@@ -475,7 +479,7 @@ def serve(
             "--num-workers",
             str(num_workers),
             "--parent-pipe-fd",
-            "0",
+            str(_CHILD_STDIN_FD),
         ]
 
         logger.debug("Serving Tesseract %s on port %s", api_path, chosen_port)

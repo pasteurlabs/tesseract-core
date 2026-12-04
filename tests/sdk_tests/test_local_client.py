@@ -46,6 +46,8 @@ def _process_alive(pid: int) -> bool:
     terminates the process outright.
     """
     if os.name == "nt":
+        # Only this PID, as CSV (so the PID is quoted and matches exactly),
+        # without a header line.
         listed = subprocess.run(
             ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
             capture_output=True,
@@ -108,20 +110,8 @@ def test_wait_times_out_on_a_running_process(dummy_api_path):
 def test_orphaned_tesseract_shuts_itself_down(dummy_tesseract_package, tmp_path):
     """A Tesseract must not outlive the process that served it.
 
-    `remove` covers an orderly exit, but nothing runs when the parent is killed
-    outright -- and a served subprocess is otherwise invisible and immortal,
-    unlike a container, which at least still shows up in `docker ps -a`.
-
-    Signalling it is not an alternative: SIGKILL (or TerminateProcess) leaves the
-    parent no chance to send anything, and a terminal's SIGINT goes to the
-    foreground process group, which the Tesseract is deliberately not in. Hence
-    the watch on the Tesseract's stdin in
-    `tesseract_core.runtime.cli._exit_when_parent_closes`; serving without
-    `--parent-pipe-fd 0` fails this test.
-
-    Served with two workers, so that what must go includes uvicorn's workers:
-    the processes that actually run the Tesseract, and on Windows grandchildren
-    of the one we spawned or further removed still.
+    Even if that process is killed outright and gets no chance to clean up.
+    Served with two workers, so this checks that uvicorn's workers go too.
     """
     # Every process that imports the API records itself, workers included.
     pid_log = tmp_path / "pids.txt"

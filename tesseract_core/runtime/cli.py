@@ -476,9 +476,9 @@ def _exit_when_parent_closes(fd: int) -> None:
     However, reading a pipe the parent is meant to hold open is guaranteed to
     return EOF if the parent is no longer live.
     """
-    # Watch a copy of our own, and leave the null device in its place, so that
-    # nothing we spawn shares the pipe: uvicorn's workers reopen stdin, and on
-    # Windows anything touching a pipe waits behind a read pending on it.
+    # uvicorn's workers reopen stdin when they start. On Windows they would then
+    # block for as long as our thread below is reading the pipe, so we read from
+    # a duplicate of it, and replace stdin itself with an empty file (os.devnull).
     watched = os.dup(fd)
     null = os.open(os.devnull, os.O_RDONLY)
     os.dup2(null, fd)
