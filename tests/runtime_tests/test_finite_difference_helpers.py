@@ -697,19 +697,20 @@ class TestStepRoundedByInputDtype:
 
     def test_jvp_ignores_components_whose_step_rounds_to_zero(self):
         """At 10000 the step rounds to zero, so only the first component informs the scale."""
-        jvp = finite_difference_jvp(
-            float32_identity_apply,
-            Float32InputSchema(x=np.array([1000.0, 10000.0], dtype=np.float32)),
-            {"x"},
-            {"y"},
-            {"x": np.ones(2, dtype=np.float32)},
-            eps=1e-4,
-        )
+        with pytest.warns(RuntimeWarning, match="off the tangent"):
+            jvp = finite_difference_jvp(
+                float32_identity_apply,
+                Float32InputSchema(x=np.array([1000.0, 10000.0], dtype=np.float32)),
+                {"x"},
+                {"y"},
+                {"x": np.ones(2, dtype=np.float32)},
+                eps=1e-4,
+            )
         assert np.allclose(jvp["y"], [1.0, 0.0], rtol=1e-6)
 
     def test_jvp_warns_when_rounding_rotates_the_step(self):
         """Different roundings at 1000 and 500 leave a direction error that warns."""
-        with pytest.warns(RuntimeWarning, match="rotated"):
+        with pytest.warns(RuntimeWarning, match="off the tangent"):
             jvp = finite_difference_jvp(
                 float32_identity_apply,
                 Float32InputSchema(x=np.array([1000.0, 500.0], dtype=np.float32)),

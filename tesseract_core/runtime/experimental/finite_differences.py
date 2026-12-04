@@ -375,7 +375,7 @@ def _compute_jacobian_stochastic(
 #: warning is raised. Rounding to the input dtype can rotate the perturbation
 #: away from the tangent; the scale along the tangent is corrected exactly,
 #: the rotation is not.
-_JVP_DIRECTION_TOLERANCE = 0.1
+_JVP_DIRECTION_TOLERANCE = 0.01
 
 
 def _jvp_applied_step(
@@ -394,28 +394,25 @@ def _jvp_applied_step(
     perturbation for central differences, the one-sided step for forward),
     already rounded to the input's dtype.
     """
-    step = np.concatenate(
-        [np.asarray(applied, dtype=np.complex128).ravel() for applied in applied_steps]
-    )
-    tangent = np.concatenate(
-        [np.asarray(t, dtype=np.complex128).ravel() for t in tangents]
-    )
+    dtype = np.result_type(np.float64, *applied_steps, *tangents)
+    step = np.concatenate([np.ravel(a) for a in applied_steps], dtype=dtype)
+    tangent = np.concatenate([np.ravel(t) for t in tangents], dtype=dtype)
     # Components whose requested step rounded to zero carry no information;
     # leaving them out keeps them from dragging the fitted scale down.
     active = step != 0
-    step = step[active]
-    tangent = tangent[active]
-    scale = (np.vdot(tangent, step) / np.vdot(tangent, tangent)).real
+    step_masked = step[active]
+    tan_masked = tangent[active]
+    scale = (np.vdot(tan_masked, step_masked) / np.vdot(tan_masked, tan_masked)).real
     if not np.isfinite(scale) or scale <= 0:
         raise _step_too_small(eps, "any input along the tangent")
 
-    direction_error = np.linalg.norm(step - scale * tangent) / np.linalg.norm(step)
+    intended = scale * tangent
+    direction_error = np.linalg.norm(step - intended) / np.linalg.norm(intended)
     if direction_error > _JVP_DIRECTION_TOLERANCE:
         warnings.warn(
-            "finite_difference_jvp: rounding the perturbation to the input "
-            f"dtype rotated it {direction_error:.0%} away from the tangent "
-            f"(eps={eps}). The JVP may be inaccurate; try a larger eps or a "
-            "per-input eps.",
+            "finite_difference_jvp: rounding to the input dtype moved the perturbation "
+            f"off the tangent, so the JVP may be off by about {direction_error:.0%} "
+            f"(eps={eps}). Try a larger eps or a per-input eps.",
             RuntimeWarning,
             stacklevel=3,
         )
