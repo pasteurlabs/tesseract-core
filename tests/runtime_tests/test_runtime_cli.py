@@ -19,9 +19,10 @@ import fsspec
 import numpy as np
 import pytest
 import requests
+import typer
 from moto.server import ThreadedMotoServer
 
-from tesseract_core.runtime.cli import _add_user_commands_to_cli
+from tesseract_core.runtime.cli import CONFIG_FIELDS, _add_user_commands_to_cli
 from tesseract_core.runtime.cli import app as cli_cmd
 from tesseract_core.runtime.file_interactions import output_to_bytes
 
@@ -315,9 +316,10 @@ def test_apply_command_noenv(cli, cli_runner, dummy_tesseract_module, monkeypatc
     assert json.loads(result.stdout) == json.loads(expected)
 
 
+@pytest.mark.parametrize("position", ["before_command", "after_command"])
 @pytest.mark.parametrize("input_format", ["json", "json+base64", "json+binref"])
 def test_input_vals_from_local_file(
-    cli, cli_runner, tmpdir, dummy_tesseract_module, input_format
+    cli, cli_runner, tmpdir, dummy_tesseract_module, input_format, position
 ):
     """Test the apply command with input arguments from a local file."""
     container = input_format.split("+")[-1]
@@ -333,11 +335,12 @@ def test_input_vals_from_local_file(
     with open(a_file, "wb") as f:
         f.write(input_bytes)
 
-    result = cli_runner.invoke(
-        cli,
-        ["--input-path", tmpdir, "apply", f"@{a_file}"],
-        catch_exceptions=False,
+    args = (
+        ["--input-path", tmpdir, "apply", f"@{a_file}"]
+        if position == "before_command"
+        else ["apply", f"@{a_file}", "--input-path", tmpdir]
     )
+    result = cli_runner.invoke(cli, args, catch_exceptions=False)
     assert result.exit_code == 0, result.stderr
 
     result = result.stdout
@@ -347,9 +350,10 @@ def test_input_vals_from_local_file(
     assert json.loads(result) == json.loads(expected)
 
 
+@pytest.mark.parametrize("position", ["before_command", "after_command"])
 @pytest.mark.parametrize("form", ["separate", "equals"])
-def test_input_path_known_before_api_import(monkeypatch, tmpdir, form):
-    """Required files resolve against --input-path in either spelling."""
+def test_input_path_known_before_api_import(monkeypatch, tmpdir, form, position):
+    """Required files resolve against --input-path in either spelling and position."""
     from tesseract_core.runtime.cli import _configure_required_file_load
     from tesseract_core.runtime.config import get_config, override_config
 
@@ -358,7 +362,12 @@ def test_input_path_known_before_api_import(monkeypatch, tmpdir, form):
         if form == "separate"
         else [f"--input-path={tmpdir}"]
     )
-    monkeypatch.setattr(sys, "argv", ["tesseract-runtime", *args, "apply", "{}"])
+    argv = (
+        [*args, "apply", "{}"]
+        if position == "before_command"
+        else ["apply", "{}", *args]
+    )
+    monkeypatch.setattr(sys, "argv", ["tesseract-runtime", *argv])
     with override_config():
         _configure_required_file_load()
         assert Path(get_config().input_path) == Path(tmpdir)
@@ -383,12 +392,14 @@ def test_input_path_without_value(monkeypatch):
         (["--gpu-transport", "none"], ()),
     ],
 )
-def test_gpu_transport_option(cli, cli_runner, args, expected):
-    """--gpu-transport can be repeated or take commas."""
+@pytest.mark.parametrize("position", ["before_command", "after_command"])
+def test_gpu_transport_option(cli, cli_runner, args, expected, position):
+    """--gpu-transport can be repeated or take commas, before or after the command."""
     from tesseract_core.runtime.config import get_config, override_config
 
+    argv = [*args, "check"] if position == "before_command" else ["check", *args]
     with override_config():
-        result = cli_runner.invoke(cli, [*args, "check"])
+        result = cli_runner.invoke(cli, argv)
         assert result.exit_code == 0, result.stderr
         assert get_config().gpu_transport == expected
 
@@ -420,25 +431,130 @@ def test_absent_gpu_transport_option_keeps_environment(monkeypatch):
         assert get_config().gpu_transport == ("cuda_ipc",)
 
 
+def test_options_after_command_seen_before_api_import(monkeypatch):
+    """The debugger is attached before typer runs, so must see options after the command."""
+    from tesseract_core.runtime.cli import _apply_global_options
+    from tesseract_core.runtime.config import get_config, override_config
+
+    argv = ["apply", "{}", "--debug", "--debugpy-port=1234", "--profiling"]
+    monkeypatch.setattr(sys, "argv", ["tesseract-runtime", *argv])
+    with override_config():
+        _apply_global_options()
+        config = get_config()
+        assert (config.debug, config.debugpy_port, config.profiling) == (
+            True,
+            1234,
+            True,
+        )
+
+
+def test_option_after_command_wins(cli, cli_runner, dummy_tesseract_module):
+    """Given both before and after the command, the last option wins."""
+    result = cli_runner.invoke(
+        cli,
+        [
+            "--output-format",
+            "json",
+            "apply",
+            json.dumps({"inputs": test_input}),
+            "--output-format",
+            "json+base64",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.stderr
+    test_input_val = dummy_tesseract_module.InputSchema.model_validate(test_input)
+    expected = dummy_tesseract_module.apply(test_input_val)
+    assert json.loads(result.stdout) == json.loads(
+        output_to_bytes(expected, "json+base64")
+    )
+
+
+def test_command_options_are_not_config_options(monkeypatch):
+    """--input-paths (check-gradients) is not read as --input-path."""
+    from tesseract_core.runtime.cli import _apply_global_options
+    from tesseract_core.runtime.config import get_config, override_config
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tesseract-runtime", "check-gradients", "{}", "--input-paths", "a"],
+    )
+    with override_config():
+        _apply_global_options()
+        assert get_config().input_path == "."
+
+
+def test_command_option_missing_its_value_fails_loudly(cli, cli_runner):
+    """A config option where a command option's value belongs leaves it without one."""
+    result = cli_runner.invoke(
+        cli, ["serve", "--host", "--debug"], env={"TERM": "dumb", "COLUMNS": "1000"}
+    )
+    assert result.exit_code == 2
+    assert "Option '--host' requires an argument" in result.stderr
+
+
+def test_no_command_option_shares_a_config_option_name(cli):
+    """No command option can share a config option's name.
+
+    Config options are taken from anywhere, so the command would never see it.
+    """
+    group = typer.main.get_command(cli)
+    ctx = group.make_context("tesseract-runtime", [], resilient_parsing=True)
+    config_options = {
+        opt
+        for param in group.get_params(ctx)
+        if param.name in CONFIG_FIELDS
+        for opt in (*param.opts, *param.secondary_opts)
+    }
+    for name, command in group.commands.items():
+        command_options = {
+            opt
+            for param in command.get_params(ctx)
+            for opt in (*param.opts, *param.secondary_opts)
+        }
+        clashes = (command_options & config_options) - {"-h", "--help"}
+        assert not clashes, f"{name} redefines config options {clashes}"
+
+
+def test_unknown_option_before_command(cli, cli_runner):
+    """Reported as an option, not as an unknown command."""
+    result = cli_runner.invoke(
+        cli,
+        ["--output-pat", "x", "apply", "{}"],
+        env={"TERM": "dumb", "COLUMNS": "1000"},
+    )
+    assert result.exit_code == 2
+    assert "No such option: --output-pat" in result.stderr
+    assert "--output-path" in result.stderr
+
+
+def test_option_after_command_without_value(cli, cli_runner):
+    """A trailing option without its value must not take the command name as value."""
+    result = cli_runner.invoke(cli, ["apply", "{}", "--output-path"])
+    assert result.exit_code == 2
+    assert "requires an argument" in result.stderr
+
+
+@pytest.mark.parametrize("position", ["before_command", "after_command"])
 @pytest.mark.parametrize("output_format", ["json", "json+base64", "json+binref"])
 def test_outputs_to_local_file(
-    cli, cli_runner, tmpdir, dummy_tesseract_module, output_format
+    cli, cli_runner, tmpdir, dummy_tesseract_module, output_format, position
 ):
     """Test the apply command writing outputs to a local file."""
     tmpdir = Path(tmpdir)
     container = output_format.split("+")[0]
+    options = [
+        "--output-path",
+        tmpdir,
+        f"--output-format={output_format}",
+        "--output-file",
+        f"results.{container}",
+    ]
+    command = ["apply", json.dumps({"inputs": test_input})]
     result = cli_runner.invoke(
         cli,
-        [
-            "--output-path",
-            tmpdir,
-            "--output-format",
-            output_format,
-            "--output-file",
-            f"results.{container}",
-            "apply",
-            json.dumps({"inputs": test_input}),
-        ],
+        [*options, *command] if position == "before_command" else [*command, *options],
         catch_exceptions=False,
     )
     assert result.exit_code == 0, result.stderr

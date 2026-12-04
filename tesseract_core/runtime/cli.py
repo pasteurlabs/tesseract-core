@@ -4,6 +4,7 @@
 """This module provides a command-line interface for interacting with the Tesseract runtime."""
 
 import argparse
+import difflib
 import inspect
 import io
 import os
@@ -32,9 +33,10 @@ import typer
 from pydantic import ValidationError
 from pydantic_core import from_json
 
-# typer vendors its own click (and does not depend on click), so the exceptions
+# typer vendors its own click (and does not depend on click), so these names
 # must come from the click typer actually runs, not from a separately installed one.
-from typer._click.exceptions import BadParameter, UsageError
+from typer._click.core import Context
+from typer._click.exceptions import BadParameter, NoSuchOption, UsageError
 
 import tesseract_core.runtime.experimental
 from tesseract_core.runtime.config import RuntimeConfig, get_config, update_config
@@ -78,12 +80,46 @@ def _enum_to_val(val: Any) -> Any:
     return val
 
 
+class RuntimeTyperGroup(typer.core.TyperGroup):
+    """A Typer group that accepts its options after the command too.
+
+    `allow_interspersed_args` lets click take the group's options from anywhere,
+    and `ignore_unknown_options` passes the rest on to the command in order.
+    """
+
+    def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
+        """Parse the arguments, leaving `CMD --help` to the command."""
+        if any(arg in ctx.help_option_names for arg in args):
+            ctx.allow_interspersed_args = False
+        return super().parse_args(ctx, args)
+
+    def resolve_command(
+        self, ctx: Context, args: list[str]
+    ) -> tuple[str | None, Any, list[str]]:
+        """Resolve the command, reporting an unknown option before it as an option."""
+        # Unknown options are passed on, so one before the command would
+        # otherwise be reported as "No such command '--bogus'".
+        if args and args[0].startswith("-"):
+            options = [opt for param in self.get_params(ctx) for opt in param.opts]
+            raise NoSuchOption(
+                args[0],
+                possibilities=difflib.get_close_matches(args[0], options),
+                ctx=ctx,
+            )
+        return super().resolve_command(ctx, args)
+
+
 app = typer.Typer(
     name="tesseract-runtime",
+    cls=RuntimeTyperGroup,
     no_args_is_help=True,
-    help="Invoke the Tesseract runtime.",
+    help="Invoke the Tesseract runtime. Options may be given before or after the command.",
     invoke_without_command=True,
-    context_settings={"help_option_names": ["-h", "--help"]},
+    context_settings={
+        "help_option_names": ["-h", "--help"],
+        "allow_interspersed_args": True,
+        "ignore_unknown_options": True,
+    },
 )
 
 
@@ -730,7 +766,8 @@ def _apply_global_options() -> None:
     """Apply the global config options in argv before any command is registered.
 
     Typer only parses them when the app runs, which is after the Tesseract API
-    has been imported and the debugger would have to be attached.
+    has been imported and the debugger would have to be attached. Options after
+    the command are seen too, as the group takes its options from anywhere.
     """
     command = typer.main.get_command(app)
     try:
