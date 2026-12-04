@@ -46,8 +46,8 @@ required field must be a parameter. Optional fields, like `t`, may be left out.
 The call passes the function only the arguments it declares, and returns a dict
 keyed by the fields of `ConstraintOutputs`. A function may return a bare value
 instead if there is a single output, as below. Arguments and return values are not
-validated against the declared models on each call. These models document the
-contract and make up the input's schema.
+validated against the declared models, which document the contract in the input's
+schema.
 
 From a client, the function is a plain string:
 
@@ -79,8 +79,9 @@ t.apply({"constraint": "def constraint(x, v):\n    return x - v\n"})
 ## Schema
 
 In the Tesseract's OpenAPI schema, the input is a string with `"format":
-"python"`. Its `x-tesseract-function` entry names the function and refers to the
-schemas of its input and output models, which are ordinary definitions:
+"python"`. Its `x-tesseract-function` entry names the function, refers to the
+schemas of its input and output models, which are ordinary definitions, and lists
+the globals the source may use:
 
 ```json
 "constraint": {
@@ -91,7 +92,8 @@ schemas of its input and output models, which are ordinary definitions:
   "x-tesseract-function": {
     "name": "constraint",
     "input": {"$ref": "#/components/schemas/ConstraintInputs"},
-    "output": {"$ref": "#/components/schemas/ConstraintOutputs"}
+    "output": {"$ref": "#/components/schemas/ConstraintOutputs"},
+    "globals": [{"name": "np", "kind": "module", "description": "NumPy"}]
   }
 }
 ```

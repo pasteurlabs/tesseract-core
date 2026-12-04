@@ -31,12 +31,7 @@ class PythonFunctionError(ValueError):
 
 
 class BoundPythonFunction:
-    """The validated value of a ``PythonFunction`` field.
-
-    Call it with keyword arguments named after the input model's fields. It returns a
-    dict keyed by the output model's fields. ``source`` holds the code it was bound
-    from, which is also what it serializes and pickles to.
-    """
+    """Callable value of a ``PythonFunction`` field, bound from its ``source``."""
 
     __slots__ = ("_accepted", "_fn", "_signature", "source")
 
@@ -100,7 +95,7 @@ def _summary(obj: Any) -> str | None:
 
 
 def _annotation(annotation: Any) -> str:
-    # Postponed annotations are strings already; don't quote them again
+    # formatannotation would quote postponed annotations, which are strings already
     return (
         annotation
         if isinstance(annotation, str)
@@ -134,7 +129,7 @@ def _call_signature(name: str, value: Callable[..., Any]) -> str | None:
 
 
 def _describe_global(name: str, value: Any) -> dict[str, str]:
-    """How one of a PythonFunction's globals is advertised in the schema."""
+    """Schema entry for one of a PythonFunction's globals."""
     entry = {"name": name}
     if isinstance(value, types.ModuleType):
         entry["kind"] = "module"
@@ -144,7 +139,7 @@ def _describe_global(name: str, value: Any) -> dict[str, str]:
         if signature:
             entry["signature"] = signature
     else:
-        # A constant: its type says enough, and its docstring would be the type's
+        # Describe constants by type only, since their docstring is their type's
         entry["kind"] = type(value).__name__
         return entry
     summary = _summary(value)
@@ -296,7 +291,7 @@ class _PythonFunctionSignature:
             "output": handler(self.Out.__pydantic_core_schema__),
         }
         if self.globals:
-            # A list, not an object: clients may not keep the order of object keys
+            # A list because clients may not preserve the order of object keys
             function["globals"] = [
                 _describe_global(name, value) for name, value in self.globals.items()
             ]
@@ -347,13 +342,11 @@ def PythonFunction(
     The value is a string of Python code that defines a function called ``name``.
     It is executed when the input is validated, in a fresh module namespace that
     starts out with ``globals`` (for example ``{"np": numpy}``). The function's
-    parameters are then checked against the fields of ``In``: each parameter must
-    be a field of ``In``, each required field of ``In`` must be a parameter (optional
-    ones may be left out), and ``*args`` and positional-only parameters are not
-    allowed. ``**kwargs`` accepts all fields. Any error while doing so, such as a
+    parameters must be fields of ``In`` and include every required field of ``In``.
+    ``**kwargs`` accepts all fields, while ``*args`` and positional-only parameters
+    are not allowed. Any error while loading or checking the function, such as a
     ``SyntaxError`` or an ``ImportError`` for a package the Tesseract doesn't have,
-    fails validation of the input, so a client receives it as a validation error
-    (HTTP 422) carrying the original error message.
+    fails validation of the input (HTTP 422) with the original error message.
 
     .. warning::
 
@@ -361,23 +354,21 @@ def PythonFunction(
        There is no sandboxing. Only use it where whoever can call the Tesseract
        is trusted to run code in it.
 
-    After validation, the field holds a callable. Call it with keyword arguments
-    named after the fields of ``In``. It passes the function only the ones it
-    declares, and returns a dict keyed by the fields of ``Out``. A function may also
-    return a bare value if ``Out`` has exactly one field (unless that value is
-    itself a dict). A missing required output raises ``TypeError``.
+    After validation, the field holds a callable. Call it with the fields of ``In``
+    as keyword arguments, and it passes on those the function declares. It returns
+    a dict keyed by the fields of ``Out``, or wraps a bare (non-dict) return value if
+    ``Out`` has exactly one field. A missing required output raises ``TypeError``.
 
-    ``In`` and ``Out`` document the function's contract and make up the field's
-    JSON schema, where they appear as definitions referenced from the
-    ``x-tesseract-function`` entry. Arguments and return values are not validated
-    against them on each call, so calls add almost no overhead and native objects
-    (NumPy arrays, PyTorch tensors that carry gradients, ...) pass through as is.
+    The field's JSON schema has an ``x-tesseract-function`` entry that references
+    ``In`` and ``Out`` as definitions and lists the names in ``globals`` with their
+    signatures and docstring summaries. Calls are not validated against ``In`` and
+    ``Out``, so they add almost no overhead, and native objects (NumPy arrays,
+    PyTorch tensors that carry gradients, ...) pass through as is.
 
     The field serializes back to its source code, so a value of this type can be
-    returned as an output and fed to another Tesseract as an input. The callable
-    pickles as its source as well, and is bound again when unpickled, for example in
-    worker processes started with ``spawn``. Modules in ``globals`` are pickled by
-    name and imported again; other globals must be picklable.
+    returned as an output and fed to another Tesseract as an input. It also pickles
+    as its source and is bound again when unpickled, for example in worker processes
+    started with ``spawn``. Globals other than modules must be picklable for this.
 
     Args:
         In: Model whose fields are the function's (keyword) arguments.
