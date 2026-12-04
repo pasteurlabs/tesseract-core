@@ -150,6 +150,7 @@ def test_orphaned_tesseract_shuts_itself_down(dummy_tesseract_package, tmp_path)
             environment={{"TEST_PID_LOG": {str(pid_log)!r}}},
         )
         print(served.process.pid, flush=True)
+        print(served.log_path, flush=True)
         time.sleep(600)
         """)
     )
@@ -166,6 +167,7 @@ def test_orphaned_tesseract_shuts_itself_down(dummy_tesseract_package, tmp_path)
     ) as parent:
         try:
             pids.add(int(parent.stdout.readline().strip()))
+            log_path = Path(parent.stdout.readline().strip())
             # Healthy means one worker is up, not both. Wait for the supervisor
             # (which imports the API too, as of writing) and both workers, but
             # require only the workers.
@@ -184,7 +186,8 @@ def test_orphaned_tesseract_shuts_itself_down(dummy_tesseract_package, tmp_path)
                 time.sleep(0.2)
             survivors = {pid for pid in pids if _process_alive(pid)}
             assert not survivors, (
-                f"Tesseract processes {survivors} outlived the process that served them"
+                f"Tesseract processes {survivors} outlived the process that served "
+                f"them. Their output:\n{log_path.read_text(errors='replace')}"
             )
         finally:
             parent.kill()
