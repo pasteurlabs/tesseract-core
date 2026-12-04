@@ -157,6 +157,21 @@ def test_Tesseract_from_tesseract_api(dummy_tesseract_location, dummy_tesseract_
     assert endpoints == all_endpoints
 
 
+def test_Tesseract_from_tesseract_api_reports_invalid_inputs(dummy_tesseract_module):
+    t = Tesseract.from_tesseract_api(dummy_tesseract_module)
+    with pytest.raises(ValidationError) as excinfo:
+        t.apply({"a": [1.0, 2.0], "c": "not an input"})
+
+    errors = excinfo.value.errors()
+    assert [(e["loc"], e["msg"]) for e in errors] == [
+        (("inputs", "b"), "Missing required field"),
+        (("inputs", "c"), "Unexpected field (expected one of: a, b, s, normalize)"),
+    ]
+    # As over HTTP, the message has no pydantic docs link and omits the rejected input
+    assert "errors.pydantic.dev" not in str(excinfo.value)
+    assert "not an input" not in str(excinfo.value)
+
+
 # Loading the runtime package is slowed down so that from_tesseract_api starts
 # while the first GPU call holds the package's import lock.
 _FROM_TESSERACT_API_DURING_FIRST_GPU_CALL_CODE = dedent(
@@ -1916,7 +1931,7 @@ class TestHTTPClientValidationErrors:
 
         assert exc_info.value.error_count() == 1
         err = exc_info.value.errors()[0]
-        assert err["loc"] == ("body", "inputs")
+        assert err["loc"] == ("inputs",)
 
     @pytest.mark.parametrize(
         "body",
@@ -1956,7 +1971,7 @@ class TestHTTPClientValidationErrors:
         assert exc_info.value.error_count() == 1
         err = exc_info.value.errors()[0]
         assert err["type"] == "array_non_numeric"
-        assert err["loc"] == ("body", "inputs", "x")
+        assert err["loc"] == ("inputs", "x")
         assert "numeric array" in err["msg"]
 
     def test_custom_error_type_with_ctx(self):
@@ -1983,7 +1998,7 @@ class TestHTTPClientValidationErrors:
         assert exc_info.value.error_count() == 1
         err = exc_info.value.errors()[0]
         assert err["type"] == "array_decode_error"
-        assert err["loc"] == ("body", "inputs", "a")
+        assert err["loc"] == ("inputs", "a")
 
 
 def test_stale_keepalive_connection_is_handled(monkeypatch):

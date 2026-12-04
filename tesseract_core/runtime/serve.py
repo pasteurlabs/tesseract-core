@@ -11,6 +11,8 @@ from typing import Annotated, Any, NamedTuple
 
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
@@ -32,6 +34,7 @@ from .file_interactions import (
 )
 from .mpa import start_run
 from .profiler import Profiler
+from .validation_errors import reword_message
 
 # Endpoints that should use GET instead of POST
 GET_ENDPOINTS = {"health"}
@@ -172,6 +175,22 @@ def create_rest_api(api_module: ModuleType) -> FastAPI:
         # the exception after responding so the server can still log it.
         return PlainTextResponse(
             f"Internal Server Error. {_SERVER_ERROR_HINT}", status_code=500
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(
+        request: Request, exc: RequestValidationError
+    ) -> Response:
+        endpoint = getattr(request.scope.get("route"), "endpoint", None)
+        schema = getattr(endpoint, "__annotations__", {}).get("payload")
+        errors = []
+        for err in exc.errors():
+            # Locations start with where FastAPI found the value ("body"), followed
+            # by the location within the payload.
+            message = reword_message({**err, "loc": err["loc"][1:]}, schema)
+            errors.append({**err, "msg": message})
+        return await request_validation_exception_handler(
+            request, RequestValidationError(errors, body=exc.body)
         )
 
     tesseract_endpoints = create_endpoints(api_module)
