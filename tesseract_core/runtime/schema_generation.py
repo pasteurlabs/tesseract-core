@@ -97,18 +97,6 @@ def _is_namedtuple(obj: Any) -> bool:
     return isinstance(obj, type) and issubclass(obj, tuple) and hasattr(obj, "_fields")
 
 
-def _has_fields(obj: Any) -> bool:
-    """Whether ``obj`` is a NamedTuple, dataclass or TypedDict class.
-
-    These have a fixed set of named fields, unlike generics such as
-    ``list[...]``, whose children come from type arguments. Pydantic models
-    have fields too but are handled separately. Instances return False.
-    """
-    return isinstance(obj, type) and (
-        _is_namedtuple(obj) or dataclasses.is_dataclass(obj) or is_typeddict(obj)
-    )
-
-
 def _without_required(annotation: Any) -> Any:
     """Strip a ``Required[...]`` / ``NotRequired[...]`` wrapper from a TypedDict field."""
     if get_origin(annotation) in (Required, NotRequired):
@@ -116,16 +104,16 @@ def _without_required(annotation: Any) -> Any:
     return annotation
 
 
-def _container_hints(cls: type) -> dict[str, Any] | None:
-    """The field annotations of container ``cls``, keeping ``Annotated`` metadata.
+def _resolve_hints(cls: type) -> dict[str, Any] | None:
+    """The annotations of ``cls``, keeping ``Annotated`` metadata.
 
-    Returns None, with a warning, if they can't be resolved, and the container
-    is then treated as a single leaf. This happens for some forward references
+    Returns None, with a warning, if they can't be resolved, and ``cls`` is
+    then treated as a single leaf. This happens for some forward references
     that pydantic resolves but ``get_type_hints`` can't, such as names defined
     inside a function.
     """
     try:
-        hints = get_type_hints(cls, include_extras=True)
+        return get_type_hints(cls, include_extras=True)
     except (NameError, TypeError) as exc:
         warnings.warn(
             f"Cannot resolve the annotations of {cls.__qualname__} ({exc}), so "
@@ -133,24 +121,6 @@ def _container_hints(cls: type) -> dict[str, Any] | None:
             stacklevel=2,
         )
         return None
-    if _is_namedtuple(cls):
-        return {name: hints[name] for name in cls._fields}
-    if dataclasses.is_dataclass(cls):
-        return {f.name: hints[f.name] for f in dataclasses.fields(cls)}
-    return {key: _without_required(t) for key, t in hints.items()}
-
-
-def _rebuild_container(
-    cls: type, hints: dict[str, Any], new_types: dict[str, Any], name: str
-) -> type:
-    """A container like ``cls`` with new field types, or ``cls`` itself if none changed."""
-    if new_types == hints:
-        return cls
-    if _is_namedtuple(cls):
-        return _rebuild_namedtuple(cls, new_types, name)
-    if dataclasses.is_dataclass(cls):
-        return _rebuild_dataclass(cls, hints, new_types, name)
-    return _rebuild_typeddict(cls, new_types, name)
 
 
 def _rebuild_namedtuple(cls: type, new_types: dict[str, Any], name: str) -> type:
@@ -162,14 +132,14 @@ def _rebuild_namedtuple(cls: type, new_types: dict[str, Any], name: str) -> type
 
 
 def _rebuild_dataclass(
-    cls: type, hints: dict[str, Any], new_types: dict[str, Any], name: str
+    cls: type, old_types: dict[str, Any], new_types: dict[str, Any], name: str
 ) -> type:
     """A subclass of dataclass ``cls`` that re-declares the fields whose types changed.
 
     Subclassing keeps the original's methods and ``isinstance`` checks, as for
     pydantic models.
     """
-    changed = {k: t for k, t in new_types.items() if t != hints[k]}
+    changed = {k: t for k, t in new_types.items() if t != old_types[k]}
     fields = {f.name: f for f in dataclasses.fields(cls)}
     namespace: dict[str, Any] = {
         "__annotations__": changed,
@@ -224,24 +194,30 @@ def _wrap_default_factory(
 class _RebuildOptions:
     """How ``apply_function_to_model_tree`` rebuilds models and containers."""
 
-    model_prefix: str
-    default_model_config: dict[str, Any]
-    make_default_converter: Callable[[Any, Any], Callable[[Any], Any] | None] | None
+    model_prefix: str = ""
+    default_model_config: dict[str, Any] = dataclasses.field(default_factory=dict)
+    make_default_converter: Callable[[Any, Any], Callable[[Any], Any] | None] | None = (
+        None
+    )
 
 
 @dataclasses.dataclass(frozen=True)
-class _SplitAnnotation:
-    """An annotation split into the annotations it contains.
+class _Node:
+    """The annotations directly inside an annotation, each with the path segments leading to it.
 
-    Each child comes with the path segments that lead to it.
-    ``rebuild`` makes the annotation again from new children, in the same order.
+    ``unflatten`` rebuilds the annotation from new children given in the same order.
     """
 
     children: list[tuple[tuple, Any]]
-    rebuild: Callable[[list[Any], _RebuildOptions], Any]
+    unflatten: Callable[[list[Any]], Any]
 
 
-def _split_model(annotation: Any) -> _SplitAnnotation | None:
+# Returned by a flattener for an annotation of its kind that it can't flatten.
+# The annotation is then a leaf instead of being passed to the next flattener.
+_LEAF = object()
+
+
+def _flatten_model(annotation: Any, opts: _RebuildOptions) -> _Node | None:
     if not safe_issubclass(annotation, BaseModel):
         return None
     fields = annotation.model_fields
@@ -250,7 +226,7 @@ def _split_model(annotation: Any) -> _SplitAnnotation | None:
         for field in fields.values()
     ]
 
-    def rebuild(new_types: list[Any], opts: _RebuildOptions) -> type[BaseModel]:
+    def unflatten(new_types: list[Any]) -> type[BaseModel]:
         new_fields = {}
         for (name, field), old_type, new_type in zip(
             fields.items(), old_types, new_types, strict=True
@@ -286,73 +262,107 @@ def _split_model(annotation: Any) -> _SplitAnnotation | None:
             __base__=annotation,
         )
 
-    return _SplitAnnotation(
-        [((name,), t) for name, t in zip(fields, old_types, strict=True)], rebuild
+    return _Node(
+        [((name,), t) for name, t in zip(fields, old_types, strict=True)], unflatten
     )
 
 
-def _split_fields(annotation: Any) -> _SplitAnnotation | None:
-    if not _has_fields(annotation):
+def _flatten_namedtuple(annotation: Any, opts: _RebuildOptions) -> Any:
+    if not _is_namedtuple(annotation):
         return None
-    hints = _container_hints(annotation)
+    hints = _resolve_hints(annotation)
     if hints is None:
-        return None
+        return _LEAF
+    old_types = {name: hints[name] for name in annotation._fields}
 
-    def rebuild(new_types: list[Any], opts: _RebuildOptions) -> type:
-        return _rebuild_container(
-            annotation,
-            hints,
-            dict(zip(hints, new_types, strict=True)),
-            f"{opts.model_prefix}{annotation.__name__}",
+    def unflatten(new: list[Any]) -> type:
+        new_types = dict(zip(old_types, new, strict=True))
+        if new_types == old_types:
+            return annotation
+        return _rebuild_namedtuple(
+            annotation, new_types, f"{opts.model_prefix}{annotation.__name__}"
         )
 
     # A NamedTuple is sent and received as a list, so its items are pathed by
-    # position ("nt.[0]"), like a tuple's. The fields of dataclasses and
-    # TypedDicts are pathed by name ("dc.a"), like a model's.
-    by_position = _is_namedtuple(annotation)
-    return _SplitAnnotation(
-        [
-            ((SEQ_INDEX_SENTINEL,) if by_position else (key,), t)
-            for key, t in hints.items()
-        ],
-        rebuild,
-    )
+    # position ("nt.[0]"), like a tuple's
+    return _Node([((SEQ_INDEX_SENTINEL,), t) for t in old_types.values()], unflatten)
 
 
-def _split_annotated(annotation: Any) -> _SplitAnnotation | None:
+def _flatten_dataclass(annotation: Any, opts: _RebuildOptions) -> Any:
+    if not (isinstance(annotation, type) and dataclasses.is_dataclass(annotation)):
+        return None
+    hints = _resolve_hints(annotation)
+    if hints is None:
+        return _LEAF
+    old_types = {f.name: hints[f.name] for f in dataclasses.fields(annotation)}
+
+    def unflatten(new: list[Any]) -> type:
+        new_types = dict(zip(old_types, new, strict=True))
+        if new_types == old_types:
+            return annotation
+        return _rebuild_dataclass(
+            annotation,
+            old_types,
+            new_types,
+            f"{opts.model_prefix}{annotation.__name__}",
+        )
+
+    return _Node([((key,), t) for key, t in old_types.items()], unflatten)
+
+
+def _flatten_typeddict(annotation: Any, opts: _RebuildOptions) -> Any:
+    if not is_typeddict(annotation):
+        return None
+    hints = _resolve_hints(annotation)
+    if hints is None:
+        return _LEAF
+    old_types = {key: _without_required(t) for key, t in hints.items()}
+
+    def unflatten(new: list[Any]) -> type:
+        new_types = dict(zip(old_types, new, strict=True))
+        if new_types == old_types:
+            return annotation
+        return _rebuild_typeddict(
+            annotation, new_types, f"{opts.model_prefix}{annotation.__name__}"
+        )
+
+    return _Node([((key,), t) for key, t in old_types.items()], unflatten)
+
+
+def _flatten_annotated(annotation: Any) -> _Node | None:
     if not _is_annotated(annotation):
         return None
     # __origin__ and __metadata__ instead of get_args for compatibility with
     # typing_extensions.Annotated
     metadata = annotation.__metadata__
-    return _SplitAnnotation(
+    return _Node(
         [((), annotation.__origin__)],
-        lambda new, _: _construct_annotated(new[0], metadata),
+        lambda new: _construct_annotated(new[0], metadata),
     )
 
 
-def _split_union(annotation: Any) -> _SplitAnnotation | None:
+def _flatten_union(annotation: Any) -> _Node | None:
     # Optional[X] is a Union too
     if not any(get_origin(annotation) is t for t in UNION_TYPES):
         return None
-    return _SplitAnnotation(
+    return _Node(
         [((), arg) for arg in get_args(annotation)],
-        lambda new, _: Union[tuple(new)],  # noqa: UP007
+        lambda new: Union[tuple(new)],  # noqa: UP007
     )
 
 
-def _split_mapping(annotation: Any) -> _SplitAnnotation | None:
+def _flatten_mapping(annotation: Any) -> _Node | None:
     origin = get_origin(annotation)
     if not safe_issubclass(origin, Mapping) or not get_args(annotation):
         return None
     key_type, value_type = get_args(annotation)
-    return _SplitAnnotation(
+    return _Node(
         [((DICT_INDEX_SENTINEL,), value_type)],
-        lambda new, _: origin[key_type, new[0]],
+        lambda new: origin[key_type, new[0]],
     )
 
 
-def _split_iterable(annotation: Any) -> _SplitAnnotation | None:
+def _flatten_iterable(annotation: Any) -> _Node | None:
     # list, set, tuple and the like
     origin = get_origin(annotation)
     args = get_args(annotation)
@@ -361,33 +371,39 @@ def _split_iterable(annotation: Any) -> _SplitAnnotation | None:
     # The ... in tuple[X, ...] marks a variable-length tuple and is not an item type
     item_types = [arg for arg in args if arg is not Ellipsis]
 
-    def rebuild(new_types: list[Any], _: _RebuildOptions) -> Any:
+    def unflatten(new_types: list[Any]) -> Any:
         new_items = iter(new_types)
         return origin[
             tuple(arg if arg is Ellipsis else next(new_items) for arg in args)
         ]
 
-    return _SplitAnnotation([((SEQ_INDEX_SENTINEL,), t) for t in item_types], rebuild)
+    return _Node([((SEQ_INDEX_SENTINEL,), t) for t in item_types], unflatten)
 
 
-# Tried in order until one returns a node. Annotations that none of them split
-# are leaves.
-_SPLITTERS: list[Callable[[Any], _SplitAnnotation | None]] = [
-    _split_model,
-    _split_fields,
-    _split_annotated,
-    _split_union,
-    _split_mapping,
-    _split_iterable,
+# Flatteners are tried in order until one returns a node. Annotations that none
+# of them flatten are leaves.
+# Classes with fields, rebuilt as new classes named and configured by the options
+_CLASS_FLATTENERS: list[Callable[[Any, _RebuildOptions], Any]] = [
+    _flatten_model,
+    _flatten_namedtuple,
+    _flatten_dataclass,
+    _flatten_typeddict,
+]
+# Typing constructs whose children are their type arguments
+_ALIAS_FLATTENERS: list[Callable[[Any], _Node | None]] = [
+    _flatten_annotated,
+    _flatten_union,
+    _flatten_mapping,
+    _flatten_iterable,
 ]
 
 
-def _split(
-    annotation: Any, path: tuple, enclosing_ids: frozenset[int]
-) -> _SplitAnnotation | None:
-    """Split ``annotation`` into its children, or return None for a leaf.
+def _flatten_one_level(
+    annotation: Any, path: tuple, enclosing_ids: frozenset[int], opts: _RebuildOptions
+) -> _Node | None:
+    """Flatten ``annotation`` into its children, or return None for a leaf.
 
-    ``enclosing_ids`` holds the ids of the annotations that contain this one.
+    ``enclosing_ids`` holds the ids of the classes that contain this annotation.
     """
     if id(annotation) in enclosing_ids:
         if safe_issubclass(annotation, BaseModel):
@@ -398,26 +414,54 @@ def _split(
             )
         # A container nested inside itself is a leaf where it reappears
         return None
-    for splitter in _SPLITTERS:
-        node = splitter(annotation)
+    for flatten in _CLASS_FLATTENERS:
+        node = flatten(annotation, opts)
+        if node is not None:
+            return None if node is _LEAF else node
+    for flatten in _ALIAS_FLATTENERS:
+        node = flatten(annotation)
         if node is not None:
             return node
     return None
 
 
+def _descend(
+    annotation: Any,
+    path: tuple,
+    enclosing_ids: frozenset[int],
+    opts: _RebuildOptions | None = None,
+) -> tuple[_Node | None, list[tuple[Any, tuple, frozenset[int]]]]:
+    """Flatten ``annotation`` and pair each of its children with its path and enclosing ids.
+
+    ``opts`` is only used when the node is unflattened.
+    """
+    node = _flatten_one_level(
+        annotation, path, enclosing_ids, opts or _RebuildOptions()
+    )
+    if node is None:
+        return None, []
+    # Only classes can contain themselves. Typing constructs such as Optional[X]
+    # are cached and reused, so the same object can appear at several levels.
+    inner = (
+        enclosing_ids | {id(annotation)}
+        if isinstance(annotation, type)
+        else enclosing_ids
+    )
+    return node, [(child, (*path, *seg), inner) for seg, child in node.children]
+
+
 def _iter_tree(
     annotation: Any, path: tuple = (), enclosing_ids: frozenset[int] = frozenset()
-) -> Iterable[tuple[tuple, Any, _SplitAnnotation | None]]:
+) -> Iterable[tuple[tuple, Any, _Node | None]]:
     """Yield ``(path, annotation, node)`` for every annotation in the tree, parents first.
 
-    ``node`` is None for leaves.
+    ``node`` is None for leaves. Unlike ``apply_function_to_model_tree``, this
+    creates no new models.
     """
-    node = _split(annotation, path, enclosing_ids)
+    node, children = _descend(annotation, path, enclosing_ids)
     yield path, annotation, node
-    if node is not None:
-        inner = enclosing_ids | {id(annotation)}
-        for segments, child in node.children:
-            yield from _iter_tree(child, (*path, *segments), inner)
+    for child in children:
+        yield from _iter_tree(*child)
 
 
 def apply_function_to_model_tree(
@@ -446,14 +490,10 @@ def apply_function_to_model_tree(
     )
 
     def visit(annotation: Any, path: tuple, enclosing_ids: frozenset[int]) -> Any:
-        node = _split(annotation, path, enclosing_ids)
+        node, children = _descend(annotation, path, enclosing_ids, opts)
         if node is None:
             return func(annotation, path)
-        inner = enclosing_ids | {id(annotation)}
-        new_children = [
-            visit(child, (*path, *segments), inner) for segments, child in node.children
-        ]
-        return node.rebuild(new_children, opts)
+        return node.unflatten([visit(*child) for child in children])
 
     return visit(Schema, (), frozenset())
 

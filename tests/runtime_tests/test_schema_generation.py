@@ -6,7 +6,7 @@ import json
 import re
 from collections.abc import Iterable
 from copy import deepcopy
-from typing import Annotated
+from typing import Annotated, Optional
 
 import numpy as np
 import pytest
@@ -918,6 +918,20 @@ def test_recursive_model():
     # not valid as Tesseract schema
     with pytest.raises(ValueError, match="Recursive model definition"):
         create_apply_schema(RecursiveModel, RecursiveModel)
+
+
+def test_recursive_model_behind_optional():
+    # typing caches Optional[Inner], so the same object appears at both levels
+    class Inner(BaseModel):
+        child: Optional["Inner"] = None
+
+    class Outer(BaseModel):
+        inner: Optional[Inner] = None  # noqa: UP045
+
+    with pytest.raises(ValueError, match="Recursive model definition"):
+        get_all_model_path_patterns(Outer)
+    with pytest.raises(ValueError, match="Recursive model definition"):
+        create_apply_schema(Outer, Outer)
 
 
 @pytest.mark.parametrize("endpoint", ["apply", "abstract_eval", "gradient"])
