@@ -1336,7 +1336,8 @@ def run_container(
             # `--debug` is meaningless when only forwarding `--help`, and would
             # otherwise block waiting for a debugger on a help invocation.
             debug=debug and not invoke_help,
-            stream_logs=logger.info,  # Stream logs via logger
+            # The help is echoed below once cleaned up, so it is not streamed as well.
+            stream_logs=False if invoke_help else logger.info,
         )
 
     except ImageNotFound as e:
@@ -1352,7 +1353,7 @@ def run_container(
         else:
             loglevel = logging.getLogger("tesseract").handlers[0].level
             error_string = "Error running Tesseract."
-            if loglevel <= logging.INFO:
+            if loglevel <= logging.INFO and not invoke_help:
                 # Errors already streamed via logger.info, don't repeat them
                 pass
             elif loglevel <= logging.ERROR:
