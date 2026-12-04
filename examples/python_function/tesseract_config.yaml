@@ -1,0 +1,9 @@
+name: python_function
+version: "0.1.0"
+description: |
+  Checks how well built-in oscillator data satisfies a constraint that the
+  caller passes in as Python source code.
+
+build_config:
+  package_data: []
+  custom_build_steps: []

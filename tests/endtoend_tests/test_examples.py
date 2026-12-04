@@ -11,6 +11,7 @@ Add test cases for specific unit Tesseracts to the TEST_CASES dictionary.
 
 import base64
 import json
+import re
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,6 +82,9 @@ class Config:
     # from the base image, a compiled artifact, or a mounted volume. Deleting a
     # reason enables it.
     no_from_source: str = None
+    # Also send each test case to the served HTTP endpoint. A case expecting a
+    # pydantic.ValidationError must then fail request validation (HTTP 422).
+    http_test_cases: bool = False
 
 
 # Add config and test cases for specific unit Tesseracts here
@@ -133,6 +137,7 @@ TEST_CASES = {
     "binref_passthrough": Config(
         test_with_random_inputs=True, output_path="__tmp_path__"
     ),
+    "python_function": Config(http_test_cases=True),
     "tesseractreference": Config(),  # Can't test requests standalone; needs target Tesseract. Covered in separate test.
     "userhandling": Config(
         no_from_source="creates /home/tesseract-user, which exists only in the image"
@@ -377,3 +382,20 @@ def test_unit_tesseract_endtoend(
             f"http://localhost:{free_port}/apply", json=payload_from_schema
         )
         assert response.status_code == 200, response.text
+
+    if unit_tesseract_config.http_test_cases:
+        for test_file_path in sorted(test_cases_dir.glob("*.json")):
+            spec = json.loads(test_file_path.read_text())
+            response = requests.post(
+                f"http://localhost:{free_port}/{spec['endpoint']}",
+                json=spec["payload"],
+            )
+            if spec["expected_exception"] is None:
+                assert response.status_code == 200, response.text
+                continue
+            assert spec["expected_exception"] == "pydantic.ValidationError"
+            assert response.status_code == 422, response.text
+            if spec["expected_exception_regex"]:
+                assert re.search(spec["expected_exception_regex"], response.text), (
+                    response.text
+                )
