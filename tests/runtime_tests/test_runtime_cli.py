@@ -217,7 +217,6 @@ def test_apply_command_binref(cli, cli_runner, dummy_tesseract_module, tmpdir):
         cli,
         ["apply", json.dumps({"inputs": test_input_binref})],
         catch_exceptions=False,
-        env={"TERM": "dumb", "COLUMNS": "1000"},
     )
     assert result.exit_code == 2
     assert "validation error" in result.stderr
@@ -538,7 +537,21 @@ def test_optional_arguments_stay_optional_in_cli(
 def test_apply_fails_if_required_args_missing(cli, cli_runner):
     result = cli_runner.invoke(cli, ["apply", json.dumps({"inputs": {"a": [1, 2, 3]}})])
     assert result.exit_code == 2
-    assert "missing" in result.stderr
+    assert "inputs.b: Field required" in result.stderr
+
+
+def test_apply_reports_invalid_inputs_as_plain_lines(cli, cli_runner):
+    payload = {"inputs": {"a": [1, 2, 3], "b": "not an array", "c": 1}}
+    result = cli_runner.invoke(cli, ["apply", json.dumps(payload)])
+    assert result.exit_code == 2
+    lines = result.stderr.strip().splitlines()
+    assert lines[0] == "Invalid inputs (2 validation errors):"
+    assert lines[1].startswith("  inputs.b: ")
+    assert lines[2] == "  inputs.c: Extra inputs are not permitted"
+    assert len(lines) == 3
+    # Neither a usage hint nor the rejected value itself
+    assert "Usage:" not in result.stderr
+    assert "not an array" not in result.stderr
 
 
 def test_stdout_redirect_cli():
