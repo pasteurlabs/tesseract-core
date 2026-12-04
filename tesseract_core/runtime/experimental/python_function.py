@@ -10,6 +10,7 @@ import importlib
 import inspect
 import linecache
 import pickle
+import re
 import sys
 import types
 from collections.abc import Callable, Mapping
@@ -84,6 +85,72 @@ class BoundPythonFunction:
     def __reduce__(self) -> tuple:
         # Pickle as source and bind again on load, e.g. in a spawned worker process.
         return (_rebind, (self._signature, self.source))
+
+
+def _summary(obj: Any) -> str | None:
+    """First sentence of an object's docstring, on one line."""
+    doc = inspect.getdoc(obj)
+    if not doc:
+        return None
+    paragraph = doc.split("\n\n", 1)[0].splitlines()
+    # Drop reST underlines, such as the "=====" under a module's title
+    text = " ".join(line.strip() for line in paragraph if line.strip(" =-~^")).strip()
+    sentence = re.match(r"(.+?[.!?])(?:\s|$)", text)
+    return (sentence.group(1) if sentence else text) or None
+
+
+def _annotation(annotation: Any) -> str:
+    # Postponed annotations are strings already; don't quote them again
+    return (
+        annotation
+        if isinstance(annotation, str)
+        else inspect.formatannotation(annotation)
+    )
+
+
+def _call_signature(name: str, value: Callable[..., Any]) -> str | None:
+    """``name(a: int, *, b: float = 1.0) -> str``, with annotations as written."""
+    try:
+        sig = inspect.signature(value)
+    except (TypeError, ValueError):
+        return None
+    parts = []
+    keyword_only_marked = False
+    for p in sig.parameters.values():
+        if p.kind is p.KEYWORD_ONLY and not keyword_only_marked:
+            parts.append("*")
+        keyword_only_marked |= p.kind in (p.KEYWORD_ONLY, p.VAR_POSITIONAL)
+        part = {p.VAR_POSITIONAL: "*", p.VAR_KEYWORD: "**"}.get(p.kind, "") + p.name
+        annotated = p.annotation is not p.empty
+        if annotated:
+            part += f": {_annotation(p.annotation)}"
+        if p.default is not p.empty:
+            part += f" = {p.default!r}" if annotated else f"={p.default!r}"
+        parts.append(part)
+    text = f"{name}({', '.join(parts)})"
+    if sig.return_annotation is not sig.empty:
+        text += f" -> {_annotation(sig.return_annotation)}"
+    return text
+
+
+def _describe_global(name: str, value: Any) -> dict[str, str]:
+    """How one of a PythonFunction's globals is advertised in the schema."""
+    entry = {"name": name}
+    if isinstance(value, types.ModuleType):
+        entry["kind"] = "module"
+    elif callable(value):
+        entry["kind"] = "class" if isinstance(value, type) else "function"
+        signature = _call_signature(name, value)
+        if signature:
+            entry["signature"] = signature
+    else:
+        # A constant: its type says enough, and its docstring would be the type's
+        entry["kind"] = type(value).__name__
+        return entry
+    summary = _summary(value)
+    if summary:
+        entry["description"] = summary
+    return entry
 
 
 def _rebind(signature: _PythonFunctionSignature, source: str) -> BoundPythonFunction:
@@ -223,15 +290,17 @@ class _PythonFunctionSignature:
     ) -> JsonSchemaValue:
         # Generating the models' own core schemas through the handler registers them
         # as definitions of the document being built and returns $refs to them.
-        return {
-            "type": "string",
-            "format": "python",
-            "x-tesseract-function": {
-                "name": self.name,
-                "input": handler(self.In.__pydantic_core_schema__),
-                "output": handler(self.Out.__pydantic_core_schema__),
-            },
+        function = {
+            "name": self.name,
+            "input": handler(self.In.__pydantic_core_schema__),
+            "output": handler(self.Out.__pydantic_core_schema__),
         }
+        if self.globals:
+            # A list, not an object: clients may not keep the order of object keys
+            function["globals"] = [
+                _describe_global(name, value) for name, value in self.globals.items()
+            ]
+        return {"type": "string", "format": "python", "x-tesseract-function": function}
 
     @cached_property
     def _pickled_globals(self) -> tuple[dict[str, Any], dict[str, str]]:

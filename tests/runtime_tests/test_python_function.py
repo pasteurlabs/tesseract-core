@@ -4,6 +4,7 @@
 import multiprocessing
 import pickle
 import threading
+from pathlib import Path
 from types import ModuleType
 
 import numpy as np
@@ -84,6 +85,68 @@ def test_json_schema():
     inputs = _resolve(schema, signature["input"]["$ref"])
     assert inputs["properties"]["t"]["description"] == "Time grid, (time,)."
     assert inputs["required"] == ["signals"]
+
+    assert signature["globals"] == [
+        {"name": "np", "kind": "module", "description": "NumPy"},
+    ]
+
+
+def _clip(x: np.ndarray, lower: float, *, upper: float | None = None) -> np.ndarray:
+    """Clip x to [lower, upper]. A second sentence, not in the summary.
+
+    Second paragraph.
+    """
+    return x
+
+
+def _scale(q: "torch.Tensor", factor: "float" = 2.0) -> "torch.Tensor":  # noqa: F821
+    return q * factor
+
+
+def test_json_schema_describes_globals():
+    Clipped = PythonFunction(
+        ConstraintInputs,
+        ConstraintOutputs,
+        globals={"np": np, "clip": _clip, "Path": Path, "eps": 1e-6, "scale": _scale},
+    )
+
+    class Inputs(BaseModel):
+        fn: Clipped
+
+    described = Inputs.model_json_schema()["properties"]["fn"]["x-tesseract-function"]
+    by_name = {entry["name"]: entry for entry in described["globals"]}
+    assert [entry["name"] for entry in described["globals"]] == [
+        "np",
+        "clip",
+        "Path",
+        "eps",
+        "scale",
+    ]
+    assert by_name["clip"] == {
+        "name": "clip",
+        "kind": "function",
+        "signature": "clip(x: numpy.ndarray, lower: float, *, upper: float | None = None) -> numpy.ndarray",
+        "description": "Clip x to [lower, upper].",
+    }
+    assert by_name["Path"]["kind"] == "class"
+    # Postponed annotations are shown as written, not quoted
+    assert (
+        by_name["scale"]["signature"]
+        == "scale(q: torch.Tensor, factor: float = 2.0) -> torch.Tensor"
+    )
+    assert by_name["eps"] == {"name": "eps", "kind": "float"}
+
+
+def test_json_schema_without_globals():
+    Bare = PythonFunction(ConstraintInputs, ConstraintOutputs)
+
+    class Inputs(BaseModel):
+        fn: Bare
+
+    assert (
+        "globals"
+        not in Inputs.model_json_schema()["properties"]["fn"]["x-tesseract-function"]
+    )
 
 
 def test_call():
@@ -327,6 +390,7 @@ def test_tesseract_api_schemas(api_module):
             "name": "constraint",
             "input": {"$ref": "#/components/schemas/ConstraintInputs"},
             "output": {"$ref": "#/components/schemas/ConstraintOutputs"},
+            "globals": [{"name": "np", "kind": "module", "description": "NumPy"}],
         }
     # Arrays in the function's signature are not inputs of the Tesseract
     differentiable = schemas["ApplyInputSchema"]["differentiable_arrays"]
