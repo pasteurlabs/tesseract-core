@@ -579,7 +579,10 @@ def apidoc(
 ) -> None:
     """Serve the OpenAPI docs for this Tesseract and open them in a browser."""
     config = get_config()
-    base_url = f"http://{host}:{port}"
+    # A server bound to all interfaces is reached on this host through
+    # loopback; 0.0.0.0 itself is not a connectable address on Windows.
+    local_host = "127.0.0.1" if host == "0.0.0.0" else host
+    base_url = f"http://{local_host}:{port}"
     print(
         f"Serving OpenAPI docs for Tesseract {config.name} ({config.api_path}) "
         f"at {base_url}/docs",
