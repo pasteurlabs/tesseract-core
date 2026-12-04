@@ -42,8 +42,9 @@ from .serving import (
 )
 from .venv_provision import (
     SCRUBBED_IMPORT_VARS,
+    ManagedEnvironment,
+    acquire_environment,
     declared_env_and_metadata,
-    resolve_python_executable,
 )
 
 logger = logging.getLogger("tesseract")
@@ -178,6 +179,9 @@ class TesseractProcess:
     # Our end of the pipe the child watches. Held open for as long as the child
     # should live; closing it is what tells the child we are gone.
     parent_pipe_write_fd: int | None = None
+    # The managed environment the child runs from, held so that it is not
+    # pruned underneath it. None for an interpreter the caller supplied.
+    environment: ManagedEnvironment | None = None
 
     @property
     def url(self) -> str:
@@ -230,6 +234,8 @@ class TesseractProcess:
                 f"{self} is still running. Pass force=True to stop and remove it."
             )
         self._stop()
+        if self.environment is not None:
+            self.environment.release()
         if self.parent_pipe_write_fd is not None:
             try:
                 os.close(self.parent_pipe_write_fd)
@@ -398,7 +404,9 @@ def serve(
         python_executable: Interpreter used to run the Tesseract. If None, an
             environment is built from ``tesseract_config.yaml`` next to
             ``tesseract_api.py`` and reused while it is up to date (see
-            :func:`~tesseract_core.sdk.venv_provision.resolve_python_executable`).
+            :func:`~tesseract_core.sdk.venv_provision.acquire_environment`). It
+            is held until the served Tesseract is removed, so that it is not
+            deleted while in use.
             If the path to a Python executable is passed (e.g.
             ``sys.executable`` for the current interpreter), it is used as-is.
         skip_health_check: If True, return as soon as the process is spawned
@@ -413,10 +421,54 @@ def serve(
     if not api_path.is_file():
         raise FileNotFoundError(f"Tesseract API path {api_path} is not a file.")
 
+    managed_environment = None
     if python_executable is None:
-        python_executable = resolve_python_executable(api_path)
-    python_executable = str(python_executable)
+        managed_environment = acquire_environment(api_path)
+        python_executable = managed_environment.python_executable
 
+    try:
+        served = _serve(
+            api_path,
+            host_ip=host_ip,
+            port=port,
+            num_workers=num_workers,
+            environment=environment,
+            input_path=input_path,
+            output_path=output_path,
+            output_format=output_format,
+            runtime_config=runtime_config,
+            python_executable=str(python_executable),
+            skip_health_check=skip_health_check,
+            startup_timeout=startup_timeout,
+        )
+    except BaseException:
+        if managed_environment is not None:
+            managed_environment.release()
+        raise
+
+    # Handed over only now: a failed attempt is removed (by
+    # wait_for_health_or_dispose) before the next one, which must not release
+    # the environment the next attempt runs from.
+    served.environment = managed_environment
+    return served
+
+
+def _serve(
+    api_path: Path,
+    *,
+    host_ip: str,
+    port: int | str | None,
+    num_workers: int,
+    environment: dict[str, str] | None,
+    input_path: str | Path | None,
+    output_path: str | Path | None,
+    output_format: Literal["json", "json+base64", "json+binref"] | None,
+    runtime_config: dict[str, Any] | None,
+    python_executable: str,
+    skip_health_check: bool,
+    startup_timeout: float,
+) -> TesseractProcess:
+    """Do what :func:`serve` says, on an interpreter already chosen."""
     foreign_interpreter = _is_foreign_interpreter(python_executable)
     # Apply what a container would bake in from the config, with explicit
     # arguments taking precedence.
