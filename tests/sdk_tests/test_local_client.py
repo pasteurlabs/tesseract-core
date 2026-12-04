@@ -46,29 +46,13 @@ def _process_alive(pid: int) -> bool:
     terminates the process outright: asking would be the answer.
     """
     if os.name == "nt":
-        import ctypes
-        from ctypes import wintypes
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-        kernel32.OpenProcess.restype = wintypes.HANDLE
-        kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
-        kernel32.WaitForSingleObject.restype = wintypes.DWORD
-        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-
-        synchronize, wait_timeout = 0x00100000, 0x00000102
-        handle = kernel32.OpenProcess(synchronize, False, pid)
-        if not handle:
-            # No such process. (A process we may not open is still alive, but
-            # these are all ours.)
-            return False
-        try:
-            # A process object outlives its process while anyone holds a handle
-            # to it, so being able to open one is not enough: it must not yet
-            # be signalled, which it is once the process has exited.
-            return kernel32.WaitForSingleObject(handle, 0) == wait_timeout
-        finally:
-            kernel32.CloseHandle(handle)
+        listed = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        return f'"{pid}"' in listed
 
     try:
         os.kill(pid, 0)
@@ -131,9 +115,9 @@ def test_orphaned_tesseract_shuts_itself_down(dummy_tesseract_package, tmp_path)
     Signalling it is not an alternative: SIGKILL (or TerminateProcess) leaves the
     parent no chance to send anything, and a terminal's SIGINT goes to the
     foreground process group, which the Tesseract is deliberately not in. Hence
-    the watch pipe in `tesseract_core.runtime.cli._exit_when_parent_closes` on
-    POSIX, and the job object of `local_client.bind_child_lifetime` on Windows;
-    stubbing out either fails this test on its platform.
+    the watch on the Tesseract's stdin in
+    `tesseract_core.runtime.cli._exit_when_parent_closes`; serving without
+    `--parent-pipe-fd 0` fails this test.
 
     Served with two workers, so that what must go includes uvicorn's workers:
     the processes that actually run the Tesseract, and on Windows grandchildren
@@ -192,7 +176,7 @@ def test_orphaned_tesseract_shuts_itself_down(dummy_tesseract_package, tmp_path)
             pids |= logged_pids()
             assert all(_process_alive(pid) for pid in pids)
 
-            parent.kill()  # no cleanup runs, so only the OS or the Tesseract can react
+            parent.kill()  # no cleanup runs, so only the Tesseract can react
             parent.wait(timeout=10)
 
             deadline = time.monotonic() + 15

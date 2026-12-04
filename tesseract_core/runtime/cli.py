@@ -485,8 +485,9 @@ def _exit_when_parent_closes(fd: int) -> None:
         except OSError:
             pass
         # Ask uvicorn to stop rather than dying where we stand, so workers are
-        # shut down and the port is released.
-        os.kill(os.getpid(), signal.SIGTERM)
+        # shut down and the port is released. Not `os.kill`, which on Windows
+        # terminates outright, whatever the signal.
+        signal.raise_signal(signal.SIGTERM)
 
     threading.Thread(target=watch, daemon=True, name="parent-watch").start()
 
