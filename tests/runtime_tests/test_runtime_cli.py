@@ -612,6 +612,7 @@ def test_suggestion_on_misspelled_command(cli, cli_runner):
     assert result.exit_code == 2, result.stdout
     assert "No such command 'aply'." in result.stderr
     assert "Did you mean 'apply'?" in result.stderr
+    assert result.stderr.count("Did you mean") == 1, result.stderr
 
     result = cli_runner.invoke(cli, ["applecomputersinc"], catch_exceptions=False)
     assert result.exit_code == 2, result.stdout
