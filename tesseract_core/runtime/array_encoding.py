@@ -735,11 +735,10 @@ def check_encoded_array_metadata(
     expected_dtype: str | None,
     context: dict[str, Any] | None = None,
 ) -> None:
-    """Check the shape and dtype an encoded array declares, as if it were decoded.
+    """Check an encoded array's declared shape and dtype without decoding its data.
 
-    Raises the same errors :func:`_coerce_shape_dtype` raises for an array passed
-    as a nested list, without touching the array data. Values that are not a
-    valid shape or dtype are left for schema validation to report.
+    Raises the errors :func:`_coerce_shape_dtype` would raise for the decoded array.
+    Values that are not a valid shape or dtype are left for schema validation.
     """
     shape = val.get("shape")
     if isinstance(shape, list | tuple) and all(

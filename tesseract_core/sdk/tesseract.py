@@ -2092,8 +2092,8 @@ class HTTPClient:
                 # Is not a Pydantic error
                 data = {}
             if isinstance(data, dict) and isinstance(data.get("detail"), list):
-                # Locations start with where the server found the value ("body"),
-                # which is always the payload.
+                # Locations start with "body", where the server found the payload.
+                # Drop it, so they match those of in-process calls.
                 errors = [
                     {**e, "loc": e["loc"][1:] if e["loc"][:1] == ["body"] else e["loc"]}
                     for e in data["detail"]

@@ -767,7 +767,7 @@ def test_strict_types():
     ],
 )
 def test_encoded_array_mismatch_is_reported(annotation, arr, expected_msg):
-    """An encoded array with the wrong shape or dtype is told so, like a NumPy array is."""
+    """Shape and dtype errors of an encoded array name the actual problem."""
 
     class OneArray(BaseModel):
         x: annotation

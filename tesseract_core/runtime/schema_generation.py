@@ -747,8 +747,8 @@ def _describe_path(path: Sequence[str | object]) -> str:
 def _differentiable_path_type(paths: Iterable[tuple], kind: str) -> type:
     """Return a type that accepts a path to any of the given differentiable arrays.
 
-    A rejected path is reported as a single error that lists the valid paths, rather than
-    one error per path pattern it failed to match.
+    An invalid path raises a single error that lists the valid paths. A plain union
+    would raise one error per path.
     """
     path_type = Union[tuple(_pattern_to_type(_path_to_pattern(p)) for p in paths)]  # noqa: UP007
     valid_paths = ", ".join(_describe_path(p) for p in paths)

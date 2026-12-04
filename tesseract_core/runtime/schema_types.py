@@ -162,8 +162,8 @@ class PydanticArrayAnnotation(metaclass=ArrayAnnotationType):
                 errors = e.errors()
                 is_encoded = isinstance(value, Mapping)
                 if is_encoded:
-                    # Only the encoded form accepts a mapping, so the errors of the
-                    # other branch ("non-numeric data") say nothing about the value.
+                    # Only the encoded form accepts a mapping. Report what is wrong with
+                    # its shape or dtype, and ignore the errors of the other branch.
                     check_encoded_array_metadata(
                         value, cls.expected_shape, cls.expected_dtype, info.context
                     )
@@ -182,8 +182,9 @@ class PydanticArrayAnnotation(metaclass=ArrayAnnotationType):
                         best_error = err
 
                 if best_error is None and is_encoded and errors:
-                    # The encoded form itself is malformed (e.g. no data, or an
-                    # unknown encoding); say where, since the location is lost below.
+                    # The encoded form itself is malformed (e.g. no data, or an unknown
+                    # encoding). Name the offending fields in the message, since the
+                    # error raised here has no location within the array.
                     problems = "; ".join(
                         f"{'.'.join(str(part) for part in err['loc'][1:])}: {err['msg']}"
                         for err in errors

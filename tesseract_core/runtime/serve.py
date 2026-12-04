@@ -177,19 +177,16 @@ def create_rest_api(api_module: ModuleType) -> FastAPI:
             f"Internal Server Error. {_SERVER_ERROR_HINT}", status_code=500
         )
 
-    # Payload schema of each route, to word validation errors against
-    payload_schemas: dict[str, type[BaseModel] | None] = {}
-
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(
         request: Request, exc: RequestValidationError
     ) -> Response:
-        route = request.scope.get("route")
-        schema = payload_schemas.get(getattr(route, "path", None))
+        endpoint = getattr(request.scope.get("route"), "endpoint", None)
+        schema = getattr(endpoint, "__annotations__", {}).get("payload")
         errors = []
         for err in exc.errors():
-            # Locations start with where the value came from ("body"); the rest is
-            # relative to the payload schema.
+            # Locations start with where FastAPI found the value ("body"), followed
+            # by the location within the payload.
             message = reword_message({**err, "loc": err["loc"][1:]}, schema)
             errors.append({**err, "msg": message})
         return await request_validation_exception_handler(
@@ -303,9 +300,6 @@ def create_rest_api(api_module: ModuleType) -> FastAPI:
         wrapped_endpoint = wrap_endpoint(endpoint_func)
         http_methods = ["GET"] if endpoint_name in GET_ENDPOINTS else ["POST"]
         app.add_api_route(f"/{endpoint_name}", wrapped_endpoint, methods=http_methods)
-        payload_schemas[f"/{endpoint_name}"] = endpoint_func.__annotations__.get(
-            "payload"
-        )
 
     if config.gpu_transport:
         add_gpu_transport_handling(app)

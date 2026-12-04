@@ -167,7 +167,7 @@ def test_Tesseract_from_tesseract_api_reports_invalid_inputs(dummy_tesseract_mod
         (("inputs", "b"), "Missing required field"),
         (("inputs", "c"), "Unexpected field (expected one of: a, b, s, normalize)"),
     ]
-    # Same message as over HTTP: no pydantic docs link, no echo of the rejected input
+    # As over HTTP, the message has no pydantic docs link and omits the rejected input
     assert "errors.pydantic.dev" not in str(excinfo.value)
     assert "not an input" not in str(excinfo.value)
 

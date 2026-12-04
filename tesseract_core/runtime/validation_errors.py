@@ -13,10 +13,9 @@ _VALIDATOR_MESSAGE_PREFIXES = ("Value error, ", "Assertion failed, ")
 
 
 def _fields_at(schema: type[BaseModel], loc: tuple) -> list[str] | None:
-    """Return the field names of the model found at ``loc`` within ``schema``.
+    """Return the field names of the model at ``loc`` within ``schema``.
 
-    Only follows fields that are models themselves; returns None if ``loc`` leads
-    anywhere else (into a list, dict, union, ...).
+    Returns None if ``loc`` passes through anything but model fields, such as a list.
     """
     model = schema
     for part in loc:
@@ -30,11 +29,10 @@ def _fields_at(schema: type[BaseModel], loc: tuple) -> list[str] | None:
 
 
 def reword_message(error: Mapping[str, Any], schema: type[BaseModel] | None) -> str:
-    """Return the message to show for a pydantic error raised while validating a payload.
+    """Return the message to show for a payload validation error.
 
-    ``error`` is an entry of ``ValidationError.errors()``, with its ``loc`` relative to
-    ``schema``. Messages that are generic in pydantic are made specific to the payload
-    (such as which fields are expected where an unknown one was given).
+    ``error`` is an entry of ``ValidationError.errors()`` with its ``loc`` relative to
+    ``schema``, which is used to list the expected fields where an unknown one is given.
     """
     if error["type"] == "missing":
         return "Missing required field"
