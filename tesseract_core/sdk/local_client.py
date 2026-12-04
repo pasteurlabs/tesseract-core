@@ -181,8 +181,14 @@ class TesseractProcess:
 
     @property
     def url(self) -> str:
-        """Base URL the Tesseract is serving on."""
-        return f"http://{self.host_ip}:{self.host_port}"
+        """Base URL the Tesseract can be reached on.
+
+        Not always the address it binds: 0.0.0.0 means every interface and is not
+        something to connect to (Windows refuses outright), so loopback is named
+        instead, as `engine.serve` does for a container.
+        """
+        host = "127.0.0.1" if self.host_ip == "0.0.0.0" else self.host_ip
+        return f"http://{host}:{self.host_port}"
 
     def __str__(self) -> str:
         """Name this Tesseract in a message meant for a person."""
@@ -559,6 +565,12 @@ def serve(
                 conflicting, retriable, attempt, _MAX_PORT_ATTEMPTS
             )
             continue
+        except BaseException:
+            # Interrupted (e.g. by Ctrl+C) before it was healthy. The terminal's
+            # SIGINT never reaches the child in its own process group, and on
+            # Windows there is no parent pipe for it to notice we are gone.
+            served.remove(force=True)
+            raise
 
         return served
 
