@@ -746,6 +746,59 @@ def test_strict_types():
     assert np.array_equal(model.array_int, arr_int)
 
 
+@pytest.mark.parametrize(
+    "annotation, arr, expected_msg",
+    [
+        (
+            Array[(None,), Float32],
+            np.ones((2, 2), dtype=np.float32),
+            "Array has wrong number of dimensions: got 2D, expected 1D",
+        ),
+        (
+            Array[(3,), Float32],
+            np.ones(4, dtype=np.float32),
+            "Array shape (4,) is incompatible with expected shape (3,)",
+        ),
+        (
+            Array[(None,), Int32],
+            np.ones(4, dtype=np.float32),
+            "Array dtype 'float32' cannot be safely cast to 'int32'",
+        ),
+    ],
+)
+def test_encoded_array_mismatch_is_reported(annotation, arr, expected_msg):
+    """An encoded array with the wrong shape or dtype is told so, like a NumPy array is."""
+
+    class OneArray(BaseModel):
+        x: annotation
+
+    encoded = {
+        "object_type": "array",
+        "shape": list(arr.shape),
+        "dtype": str(arr.dtype),
+        "data": {
+            "buffer": base64.b64encode(arr.tobytes()).decode(),
+            "encoding": "base64",
+        },
+    }
+    with pytest.raises(ValidationError) as excinfo:
+        OneArray.model_validate({"x": encoded})
+    assert [e["msg"] for e in excinfo.value.errors()] == [expected_msg]
+
+
+def test_malformed_encoded_array_is_reported():
+    class OneArray(BaseModel):
+        x: Array[(None,), Float32]
+
+    with pytest.raises(ValidationError) as excinfo:
+        OneArray.model_validate(
+            {"x": {"object_type": "array", "shape": [3], "dtype": "float32"}}
+        )
+    assert [e["msg"] for e in excinfo.value.errors()] == [
+        "Invalid encoded array (data: Field required)"
+    ]
+
+
 def test_strict_shapes():
     """strict_shapes rejects broadcasting, accepts exact match and polymorphic dims."""
 

@@ -3,7 +3,7 @@
 
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeAlias, TypedDict, get_args
 from uuid import uuid4
@@ -727,6 +727,32 @@ def check_shape_dtype_no_cast(
                 "no_cast_reason": no_cast_reason,
             },
         )
+
+
+def check_encoded_array_metadata(
+    val: Mapping[str, Any],
+    expected_shape: ShapeType,
+    expected_dtype: str | None,
+    context: dict[str, Any] | None = None,
+) -> None:
+    """Check the shape and dtype an encoded array declares, as if it were decoded.
+
+    Raises the same errors :func:`_coerce_shape_dtype` raises for an array passed
+    as a nested list, without touching the array data. Values that are not a
+    valid shape or dtype are left for schema validation to report.
+    """
+    shape = val.get("shape")
+    if isinstance(shape, list | tuple) and all(
+        isinstance(dim, int) and not isinstance(dim, bool) and dim >= 0 for dim in shape
+    ):
+        # A zero-strided stand-in with the declared shape, which allocates nothing
+        stand_in = np.broadcast_to(np.empty((), dtype=np.uint8), tuple(shape))
+        _coerce_shape_dtype(stand_in, expected_shape, None, context)
+
+    dtype = val.get("dtype")
+    if isinstance(dtype, str):
+        check_allowed_dtype(dtype)
+        resolve_dtype(dtype, expected_dtype, context)
 
 
 def python_to_array(
