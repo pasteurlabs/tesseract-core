@@ -40,12 +40,37 @@ def _has_cuda_device() -> bool:
 
 
 def _process_alive(pid: int) -> bool:
-    """Whether `pid` still exists, without reaping or signalling it."""
+    """Whether `pid` still exists, without reaping or signalling it.
+
+    Use `tasklist` on Windows, where any signal but the console ones
+    terminates the process outright.
+    """
+    if os.name == "nt":
+        # Only this PID, as CSV (so the PID is quoted and matches exactly),
+        # without a header line.
+        listed = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        return f'"{pid}"' in listed
+
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     return True
+
+
+def _kill_pid(pid: int) -> None:
+    """Kill `pid` outright using SIGKILL."""
+    # `signal.SIGKILL` does not exist on Windows, where `os.kill` terminates the
+    # process whatever the signal.
+    try:
+        os.kill(pid, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
+    except OSError:
+        pass
 
 
 def test_serve_and_remove(dummy_api_path):
@@ -82,20 +107,25 @@ def test_wait_times_out_on_a_running_process(dummy_api_path):
         served.remove(force=True)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
-def test_orphaned_tesseract_shuts_itself_down(dummy_api_path, tmp_path):
+def test_orphaned_tesseract_shuts_itself_down(dummy_tesseract_package, tmp_path):
     """A Tesseract must not outlive the process that served it.
 
-    `remove` covers an orderly exit, but nothing runs when the parent is killed
-    outright -- and a served subprocess is otherwise invisible and immortal,
-    unlike a container, which at least still shows up in `docker ps -a`.
-
-    Signalling it is not an alternative: SIGKILL leaves the parent no chance to
-    send anything, and a terminal's SIGINT goes to the foreground process group,
-    which the Tesseract is deliberately not in. Hence the watch pipe in
-    `tesseract_core.runtime.cli._exit_when_parent_closes`; stubbing
-    `parent_watch_pipe` out fails this test.
+    Even if that process is killed outright and gets no chance to clean up.
+    Served with two workers, so this checks that uvicorn's workers go too.
     """
+    # Every process that imports the API records itself, workers included.
+    pid_log = tmp_path / "pids.txt"
+    api_path = dummy_tesseract_package / "tesseract_api.py"
+    with api_path.open("a") as f:
+        f.write(
+            textwrap.dedent("""
+            import os as _os
+
+            with open(_os.environ["TEST_PID_LOG"], "a") as _f:
+                _f.write(f"{_os.getpid()}\\n")
+            """)
+        )
+
     helper = tmp_path / "helper.py"
     helper.write_text(
         textwrap.dedent(f"""
@@ -103,33 +133,59 @@ def test_orphaned_tesseract_shuts_itself_down(dummy_api_path, tmp_path):
         import time
         from tesseract_core.sdk import local_client
 
-        served = local_client.serve({str(dummy_api_path)!r}, python_executable=sys.executable)
+        served = local_client.serve(
+            {str(api_path)!r},
+            python_executable=sys.executable,
+            num_workers=2,
+            environment={{"TEST_PID_LOG": {str(pid_log)!r}}},
+        )
         print(served.process.pid, flush=True)
+        print(served.log_path, flush=True)
         time.sleep(600)
         """)
     )
+
+    def logged_pids() -> set[int]:
+        try:
+            return {int(line) for line in pid_log.read_text().split()}
+        except FileNotFoundError:
+            return set()
+
+    pids: set[int] = set()
     with subprocess.Popen(
         [sys.executable, str(helper)], stdout=subprocess.PIPE, text=True
     ) as parent:
         try:
-            tesseract_pid = int(parent.stdout.readline().strip())
-            assert _process_alive(tesseract_pid)
+            pids.add(int(parent.stdout.readline().strip()))
+            log_path = Path(parent.stdout.readline().strip())
+            # Healthy means one worker is up, not both. Wait for the supervisor
+            # (which imports the API too, as of writing) and both workers, but
+            # require only the workers.
+            deadline = time.monotonic() + 30
+            while len(logged_pids()) < 3 and time.monotonic() < deadline:
+                time.sleep(0.2)
+            assert len(logged_pids()) >= 2, f"workers did not start: {logged_pids()}"
+            pids |= logged_pids()
+            assert all(_process_alive(pid) for pid in pids)
 
             parent.kill()  # no cleanup runs, so only the Tesseract can react
             parent.wait(timeout=10)
 
             deadline = time.monotonic() + 15
-            while _process_alive(tesseract_pid) and time.monotonic() < deadline:
+            while any(map(_process_alive, pids)) and time.monotonic() < deadline:
                 time.sleep(0.2)
-            assert not _process_alive(tesseract_pid), (
-                "Tesseract outlived the process that served it"
+            survivors = {pid for pid in pids if _process_alive(pid)}
+            assert not survivors, (
+                f"Tesseract processes {survivors} outlived the process that served "
+                f"them. Their output:\n{log_path.read_text(errors='replace')}"
             )
         finally:
             parent.kill()
             # If the mechanism under test is broken, the Tesseract is orphaned --
             # do not leave behind the very thing this is here to prevent.
-            if _process_alive(tesseract_pid):
-                os.kill(tesseract_pid, signal.SIGKILL)
+            for pid in pids:
+                if _process_alive(pid):
+                    _kill_pid(pid)
 
 
 def test_remove_refuses_a_running_process(dummy_api_path):
