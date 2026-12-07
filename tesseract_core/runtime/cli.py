@@ -29,7 +29,7 @@ from typing import (
 
 import requests
 import typer
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from pydantic_core import from_json
 
 # typer vendors its own click (and does not depend on click), so the exceptions
@@ -59,6 +59,7 @@ from tesseract_core.runtime.testing.finite_differences import (
     CheckGradientsSpec,
     run_gradient_check,
 )
+from tesseract_core.runtime.validation_errors import reword_message
 
 CONFIG_FIELDS = {
     str(field_name): field.annotation
@@ -95,11 +96,7 @@ def _prettify_docstring(docstr: str) -> str:
     return "\n".join([docstring_lines[0].lstrip(), dedented_lines])
 
 
-# Prefixes pydantic puts in front of messages raised by validators.
-_VALIDATOR_MESSAGE_PREFIXES = ("Value error, ", "Assertion failed, ")
-
-
-def _format_validation_error(error: ValidationError) -> str:
+def _format_validation_error(error: ValidationError, schema: type[BaseModel]) -> str:
     """Render a payload validation error as one plain line per problem.
 
     Each line names the location of the offending value and what is wrong with it.
@@ -110,10 +107,7 @@ def _format_validation_error(error: ValidationError) -> str:
     lines = [f"Invalid inputs ({count} validation error{'s' if count != 1 else ''}):"]
     for err in error.errors(include_url=False, include_input=False):
         location = ".".join(str(part) for part in err["loc"]) or "<payload>"
-        message = err["msg"]
-        for prefix in _VALIDATOR_MESSAGE_PREFIXES:
-            message = message.removeprefix(prefix)
-        message = message.replace("\n", "\n    ")
+        message = reword_message(err, schema).replace("\n", "\n    ")
         lines.append(f"  {location}: {message}")
     return "\n".join(lines)
 
@@ -131,7 +125,10 @@ def _parse_payload(value: Any) -> dict[str, Any]:
             raise BadParameter(f"Could not read data from path {value}.") from e
 
     # Use pydantic from_json here because it is much faster, and the payload may be large.
-    return from_json(value)
+    try:
+        return from_json(value)
+    except ValueError as e:
+        raise BadParameter(f"Could not parse payload as JSON: {e}") from e
 
 
 def _parse_eps_for(values: list[str]) -> dict[str, float]:
@@ -631,7 +628,7 @@ def _create_user_defined_cli_command(
             except ValidationError as e:
                 # The command was used correctly; the data it was given is invalid.
                 # Report that as plain lines, not as a usage error.
-                typer.echo(_format_validation_error(e), err=True)
+                typer.echo(_format_validation_error(e, InputSchema), err=True)
                 raise typer.Exit(code=2) from e
 
         if output_path:
