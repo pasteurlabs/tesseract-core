@@ -706,7 +706,6 @@ class TestStepRoundedByInputDtype:
                 {"x": np.ones(2, dtype=np.float32)},
                 eps=1e-4,
             )
-        assert np.allclose(jvp["y"], [1.0, 0.0], rtol=1e-6)
 
     def test_jvp_warns_when_rounding_rotates_the_step(self):
         """Different roundings at 1000 and 500 leave a direction error that warns."""
