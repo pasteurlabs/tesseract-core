@@ -24,6 +24,10 @@ from pydantic import ValidationError as PydanticValidationError
 from rich.console import Console as RichConsole
 from rich.table import Table as RichTable
 
+# typer vendors its own click (and does not depend on click), so context lookups
+# must come from the click typer actually runs, not from a separately installed one.
+from typer._click.globals import get_current_context
+
 from . import engine, serving
 from .api_parse import (
     EXPECTED_OBJECTS,
@@ -45,16 +49,6 @@ from .docker_client import (
 from .exceptions import UserError
 from .logs import DEFAULT_CONSOLE, set_logger
 
-# typer >= 0.26 vendors its own click (and drops the click dependency), so the
-# Context type, exceptions, and context lookups must come from the click typer
-# actually runs; fall back to real click on older typer (which still ships it).
-try:
-    from typer._click.core import Context
-    from typer._click.exceptions import UsageError
-    from typer._click.globals import get_current_context
-except ImportError:  # typer < 0.26
-    from click import Context, UsageError, get_current_context
-
 logger = getLogger("tesseract")
 
 # Jinja2 Template Environment
@@ -66,32 +60,11 @@ ENV = Environment(
 docker_client = CLIDockerClient()
 
 
-class SpellcheckedTyperGroup(typer.core.TyperGroup):
-    """A Typer group that suggests similar commands if a command is not found."""
-
-    def get_command(self, ctx: Context, invoked_command: str) -> Any:
-        """Get a command from the Typer group, suggesting similar commands if the command is not found."""
-        import difflib
-
-        possible_commands = self.list_commands(ctx)
-        if invoked_command not in possible_commands:
-            close_match = difflib.get_close_matches(
-                invoked_command, possible_commands, n=1, cutoff=0.6
-            )
-            if close_match:
-                raise UsageError(
-                    f"No such command '{invoked_command}'. Did you mean '{close_match[0]}'?",
-                    ctx,
-                )
-        return super().get_command(ctx, invoked_command)
-
-
 app = typer.Typer(
     # Make -h an alias for --help
     context_settings={"help_option_names": ["-h", "--help"]},
     name="tesseract",
     pretty_exceptions_show_locals=False,
-    cls=SpellcheckedTyperGroup,
 )
 
 # Module-wide config
@@ -1336,7 +1309,8 @@ def run_container(
             # `--debug` is meaningless when only forwarding `--help`, and would
             # otherwise block waiting for a debugger on a help invocation.
             debug=debug and not invoke_help,
-            stream_logs=logger.info,  # Stream logs via logger
+            # The help is echoed below once cleaned up, so it is not streamed as well.
+            stream_logs=False if invoke_help else logger.info,
         )
 
     except ImageNotFound as e:
@@ -1352,7 +1326,7 @@ def run_container(
         else:
             loglevel = logging.getLogger("tesseract").handlers[0].level
             error_string = "Error running Tesseract."
-            if loglevel <= logging.INFO:
+            if loglevel <= logging.INFO and not invoke_help:
                 # Errors already streamed via logger.info, don't repeat them
                 pass
             elif loglevel <= logging.ERROR:
