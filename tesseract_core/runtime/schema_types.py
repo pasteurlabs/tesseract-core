@@ -205,6 +205,8 @@ class PydanticArrayAnnotation(metaclass=ArrayAnnotationType):
                     best_error.get("ctx", {}),
                 ) from None
 
+        # The labels name each branch in the location of its errors, so that
+        # _simplify_array_errors can keep only the errors of the "encoded" branch.
         python_union_schema = core_schema.union_schema(
             [
                 (load_from_dict_schema, "encoded"),

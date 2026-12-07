@@ -786,17 +786,41 @@ def test_encoded_array_mismatch_is_reported(annotation, arr, expected_msg):
     assert [e["msg"] for e in excinfo.value.errors()] == [expected_msg]
 
 
-def test_malformed_encoded_array_is_reported():
-    class OneArray(BaseModel):
-        x: Array[(None,), Float32]
+@pytest.mark.parametrize(
+    "annotation,shape",
+    [
+        (Array[(None,), Float32], [3]),
+        (Array[(), Float32], []),
+        (Array[..., Float32], [2, 2]),
+        (Array[(3,), Float32], [1]),
+    ],
+)
+@pytest.mark.parametrize(
+    "data,expected_msg",
+    [
+        (None, "Invalid encoded array (data: Field required)"),
+        (
+            {"buffer": "!!!", "encoding": "base64"},
+            "Failed to decode array buffer (base64 encoding): Non-base64 digit found",
+        ),
+        (
+            {"buffer": base64.b64encode(b"ab").decode(), "encoding": "base64"},
+            "Failed to decode array buffer (base64 encoding): buffer size must be a multiple of element size",
+        ),
+    ],
+)
+def test_malformed_encoded_array_is_reported(annotation, shape, data, expected_msg):
+    """A malformed encoded array is reported as such, even if its shape and dtype are valid."""
 
+    class OneArray(BaseModel):
+        x: annotation
+
+    encoded = {"object_type": "array", "shape": shape, "dtype": "float32"}
+    if data is not None:
+        encoded["data"] = data
     with pytest.raises(ValidationError) as excinfo:
-        OneArray.model_validate(
-            {"x": {"object_type": "array", "shape": [3], "dtype": "float32"}}
-        )
-    assert [e["msg"] for e in excinfo.value.errors()] == [
-        "Invalid encoded array (data: Field required)"
-    ]
+        OneArray.model_validate({"x": encoded})
+    assert [e["msg"] for e in excinfo.value.errors()] == [expected_msg]
 
 
 def test_strict_shapes():

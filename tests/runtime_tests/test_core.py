@@ -417,6 +417,41 @@ def test_gradient_endpoint_invalid(testmodule, gradient_inout_invalid, endpoint_
 
 
 @pytest.mark.parametrize(
+    "jac_inputs,jac_outputs,expected_msg",
+    [
+        (
+            [42],
+            ["result_seq.[0]"],
+            "Differentiable input path must be a string, got 42 of type int",
+        ),
+        (
+            ["scalar_diff"],
+            [["result_seq", 0]],
+            "Differentiable output path must be a string, got ['result_seq', 0] of type list",
+        ),
+        (
+            [{"key": "x" * 100}],
+            ["result_seq.[0]"],
+            "Differentiable input path must be a string, got {'key': '"
+            + "x" * 38
+            + "... of type dict",
+        ),
+    ],
+)
+def test_gradient_endpoint_non_string_path(
+    testmodule, jac_inputs, jac_outputs, expected_msg
+):
+    endpoints = create_endpoints(testmodule)
+    _, EndpointSchema, _ = _find_endpoint(endpoints, "jacobian")
+
+    with pytest.raises(ValidationError) as excinfo:
+        EndpointSchema.model_validate(
+            {"inputs": test_input, "jac_inputs": jac_inputs, "jac_outputs": jac_outputs}
+        )
+    assert [e["msg"] for e in excinfo.value.errors()] == [expected_msg]
+
+
+@pytest.mark.parametrize(
     "endpoint_name", ["jacobian_vector_product", "vector_jacobian_product"]
 )
 @pytest.mark.parametrize("failure_mode", ["missing", "extra", "invalid"])

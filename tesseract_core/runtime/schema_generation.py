@@ -754,6 +754,15 @@ def _differentiable_path_type(paths: Iterable[tuple], kind: str) -> type:
     valid_paths = ", ".join(_describe_path(p) for p in paths)
 
     def validate(value: Any, handler: Callable[[Any], Any]) -> Any:
+        if not isinstance(value, str):
+            shown = repr(value)
+            if len(shown) > 50:
+                shown = f"{shown[:47]}..."
+            raise PydanticCustomError(
+                "string_type",
+                "Differentiable {kind} path must be a string, got {value} of type {type}",
+                {"kind": kind, "value": shown, "type": type(value).__name__},
+            )
         try:
             return handler(value)
         except ValidationError as exc:
