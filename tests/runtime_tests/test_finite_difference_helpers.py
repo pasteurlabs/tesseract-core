@@ -698,7 +698,7 @@ class TestStepRoundedByInputDtype:
     def test_jvp_ignores_components_whose_step_rounds_to_zero(self):
         """At 10000 the step rounds to zero, so only the first component informs the scale."""
         with pytest.warns(RuntimeWarning, match="off the tangent"):
-            jvp = finite_difference_jvp(
+            finite_difference_jvp(
                 float32_identity_apply,
                 Float32InputSchema(x=np.array([1000.0, 10000.0], dtype=np.float32)),
                 {"x"},
