@@ -1244,3 +1244,23 @@ def test_debug_flag_waits_for_debugger(dummy_tesseract_package):
     finally:
         proc.kill()
         proc.wait()
+
+
+def test_command_help_lists_global_options(cli, cli_runner):
+    """They may be given after the command, so its help shows them too."""
+    result = cli_runner.invoke(
+        cli, ["apply", "--help"], env={"TERM": "dumb", "COLUMNS": "1000"}
+    )
+    assert result.exit_code == 0, result.stderr
+    assert "Global options" in result.stdout
+    assert "--output-format" in result.stdout
+
+
+def test_help_after_a_global_option_after_the_command(cli, cli_runner):
+    result = cli_runner.invoke(
+        cli,
+        ["apply", "{}", "--output-path", "out", "--help"],
+        env={"TERM": "dumb", "COLUMNS": "1000"},
+    )
+    assert result.exit_code == 0, result.stderr
+    assert "Usage: tesseract-runtime apply" in result.stdout

@@ -4,6 +4,7 @@
 """This module provides a command-line interface for interacting with the Tesseract runtime."""
 
 import argparse
+import copy
 import difflib
 import inspect
 import io
@@ -92,6 +93,25 @@ class RuntimeTyperGroup(typer.core.TyperGroup):
         if any(arg in ctx.help_option_names for arg in args):
             ctx.allow_interspersed_args = False
         return super().parse_args(ctx, args)
+
+    def get_command(self, ctx: Context, cmd_name: str) -> Any:
+        """Get a command, listing the group's options in its help as well."""
+        command = super().get_command(ctx, cmd_name)
+        if command is None:
+            return None
+        # They may be given after the command, so `CMD --help` shows them too.
+        # Only shown: the group takes their values, so the command never sees
+        # them, except when parsing falls back to the usual order for --help.
+        shown = []
+        for param in self.get_params(ctx):
+            if param.name in CONFIG_FIELDS:
+                param = copy.copy(param)
+                param.expose_value = False
+                param.rich_help_panel = "Global options"
+                shown.append(param)
+        command = copy.copy(command)
+        command.params = [*command.params, *shown]
+        return command
 
     def resolve_command(
         self, ctx: Context, args: list[str]
