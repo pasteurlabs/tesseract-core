@@ -10,6 +10,8 @@ import os
 import signal
 import sys
 import threading
+import time
+import webbrowser
 from collections.abc import Callable, Iterable
 from enum import Enum
 from pathlib import Path
@@ -25,8 +27,9 @@ from typing import (
     get_origin,
 )
 
+import requests
 import typer
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from pydantic_core import from_json
 
 # typer vendors its own click (and does not depend on click), so the exceptions
@@ -56,6 +59,7 @@ from tesseract_core.runtime.testing.finite_differences import (
     CheckGradientsSpec,
     run_gradient_check,
 )
+from tesseract_core.runtime.validation_errors import reword_message
 
 CONFIG_FIELDS = {
     str(field_name): field.annotation
@@ -92,6 +96,22 @@ def _prettify_docstring(docstr: str) -> str:
     return "\n".join([docstring_lines[0].lstrip(), dedented_lines])
 
 
+def _format_validation_error(error: ValidationError, schema: type[BaseModel]) -> str:
+    """Render a payload validation error as one plain line per problem.
+
+    Each line names the location of the offending value and what is wrong with it.
+    The input value itself is left out: it is what the caller just sent, and may be
+    large (an encoded array, a file's contents).
+    """
+    count = error.error_count()
+    lines = [f"Invalid inputs ({count} validation error{'s' if count != 1 else ''}):"]
+    for err in error.errors(include_url=False, include_input=False):
+        location = ".".join(str(part) for part in err["loc"]) or "<payload>"
+        message = reword_message(err, schema).replace("\n", "\n    ")
+        lines.append(f"  {location}: {message}")
+    return "\n".join(lines)
+
+
 def _parse_payload(value: Any) -> dict[str, Any]:
     """Callback to parse Tesseract input arguments provided in the CLI."""
     if not isinstance(value, str):
@@ -105,7 +125,10 @@ def _parse_payload(value: Any) -> dict[str, Any]:
             raise BadParameter(f"Could not read data from path {value}.") from e
 
     # Use pydantic from_json here because it is much faster, and the payload may be large.
-    return from_json(value)
+    try:
+        return from_json(value)
+    except ValueError as e:
+        raise BadParameter(f"Could not parse payload as JSON: {e}") from e
 
 
 def _parse_eps_for(values: list[str]) -> dict[str, float]:
@@ -522,6 +545,50 @@ def serve(
     serve_(host=host, port=port, num_workers=num_workers)
 
 
+def _open_browser_when_healthy(base_url: str, timeout: float) -> None:
+    """Open the docs page of the server at `base_url` once it answers /health."""
+
+    def wait_and_open() -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                if requests.get(f"{base_url}/health", timeout=1).ok:
+                    webbrowser.open(f"{base_url}/docs")
+                    return
+            except requests.RequestException:
+                pass
+            time.sleep(0.1)
+
+    threading.Thread(target=wait_and_open, daemon=True, name="open-browser").start()
+
+
+@app.command("apidoc")
+def apidoc(
+    host: Annotated[str, typer.Option(help="Host IP address")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port number")] = 8000,
+    browser: Annotated[
+        bool,
+        typer.Option(help="Open the browser after serving the OpenAPI schema"),
+    ] = True,
+) -> None:
+    """Serve the OpenAPI docs for this Tesseract and open them in a browser."""
+    config = get_config()
+    # A server bound to all interfaces is reached on this host through
+    # loopback; 0.0.0.0 itself is not a connectable address on Windows.
+    local_host = "127.0.0.1" if host == "0.0.0.0" else host
+    base_url = f"http://{local_host}:{port}"
+    print(
+        f"Serving OpenAPI docs for Tesseract {config.name} ({config.api_path}) "
+        f"at {base_url}/docs",
+        file=sys.stderr,
+        flush=True,
+    )
+    print("  Press Ctrl+C to stop", file=sys.stderr, flush=True)
+    if browser:
+        _open_browser_when_healthy(base_url, timeout=60)
+    serve(host=host, port=port)
+
+
 def _create_user_defined_cli_command(
     app: typer.Typer, user_function: Callable, out_stream: io.TextIOBase | None
 ) -> None:
@@ -559,10 +626,10 @@ def _create_user_defined_cli_command(
                     context={"base_dir": input_path},
                 )
             except ValidationError as e:
-                raise BadParameter(
-                    str(e),
-                    param_hint="payload",
-                ) from e
+                # The command was used correctly; the data it was given is invalid.
+                # Report that as plain lines, not as a usage error.
+                typer.echo(_format_validation_error(e, InputSchema), err=True)
+                raise typer.Exit(code=2) from e
 
         if output_path:
             Path(output_path).mkdir(parents=True, exist_ok=True)
@@ -731,9 +798,9 @@ def main() -> None:
         # Attach the debugger before the Tesseract API is imported below (during
         # command registration) so module-level code can be debugged too. The
         # command isn't parsed yet, so we inspect argv directly (like
-        # `_configure_required_file_load` above): `serve` launches its own
+        # `_configure_required_file_load` above): `serve` and `apidoc` launch their own
         # non-blocking debugger and must not block, and help should not block.
-        skip_debug_wait_args = {"serve", "-h", "--help"}
+        skip_debug_wait_args = {"serve", "apidoc", "-h", "--help"}
         config = get_config()
         if config.debug and not skip_debug_wait_args.intersection(sys.argv):
             _start_debug_server(

@@ -1762,6 +1762,25 @@ _EXPORTS_HEADER = "Tesseract-Exports"
 _EXPORTS_DONE_HEADER = "Tesseract-Exports-Done"
 
 
+def _validation_error(endpoint: str, errors: Sequence[Mapping]) -> ValidationError:
+    """Build the error raised for a payload the Tesseract rejected.
+
+    The rejected values stay available via ``errors()``, but are left out of the
+    message, since they may be large (such as encoded arrays).
+    """
+    line_errors = [
+        InitErrorDetails(
+            type=PydanticCustomError(e["type"], e.get("msg", ""), e.get("ctx")),
+            loc=tuple(e["loc"]),
+            input=e.get("input"),
+        )
+        for e in errors
+    ]
+    return ValidationError.from_exception_data(
+        f"endpoint {endpoint}", line_errors=line_errors, hide_input=True
+    )
+
+
 class HTTPClient:
     """HTTP Client for Tesseracts."""
 
@@ -2073,22 +2092,13 @@ class HTTPClient:
                 # Is not a Pydantic error
                 data = {}
             if isinstance(data, dict) and isinstance(data.get("detail"), list):
-                errors = []
-                for e in data["detail"]:
-                    error = InitErrorDetails(
-                        type=PydanticCustomError(
-                            e["type"],
-                            e.get("msg", ""),
-                            e.get("ctx"),
-                        ),
-                        loc=tuple(e["loc"]),
-                        input=e.get("input"),
-                    )
-                    errors.append(error)
-
-                raise ValidationError.from_exception_data(
-                    f"endpoint {endpoint}", line_errors=errors
-                )
+                # Locations start with "body", where the server found the payload.
+                # Drop it, so they match those of in-process calls.
+                errors = [
+                    {**e, "loc": e["loc"][1:] if e["loc"][:1] == ["body"] else e["loc"]}
+                    for e in data["detail"]
+                ]
+                raise _validation_error(endpoint, errors)
 
         if not response.ok:
             raise RuntimeError(
@@ -2286,6 +2296,7 @@ class LocalClient:
         from tesseract_core.runtime.file_interactions import check_run_id, join_paths
         from tesseract_core.runtime.mpa import start_run
         from tesseract_core.runtime.profiler import Profiler
+        from tesseract_core.runtime.validation_errors import reword_message
 
         func = self._endpoints[endpoint]
         InputSchema = func.__annotations__.get("payload", None)
@@ -2317,7 +2328,14 @@ class LocalClient:
         # containerized case).
         with override_config(self._config_snapshot):
             if InputSchema is not None:
-                parsed_payload = InputSchema.model_validate(payload)
+                try:
+                    parsed_payload = InputSchema.model_validate(payload)
+                except ValidationError as e:
+                    errors = [
+                        {**err, "msg": reword_message(err, InputSchema)}
+                        for err in e.errors(include_url=False)
+                    ]
+                    raise _validation_error(endpoint, errors) from None
             else:
                 parsed_payload = None
 

@@ -4,8 +4,12 @@
 import copy
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 import traceback
 from copy import deepcopy
 from pathlib import Path
@@ -14,6 +18,7 @@ import boto3
 import fsspec
 import numpy as np
 import pytest
+import requests
 from moto.server import ThreadedMotoServer
 
 from tesseract_core.runtime.cli import _add_user_commands_to_cli
@@ -160,6 +165,73 @@ def test_openapi_schema_command(cli, cli_runner):
     assert '"openapi":' in result.stdout
 
 
+def test_apidoc_serves_docs_until_interrupted(free_port):
+    """`apidoc` serves /docs in the foreground until Ctrl+C."""
+    if os.name == "nt":
+        # Ctrl+C cannot be sent to a single process on Windows, but Ctrl+Break
+        # can, to a process group of its own.
+        popen_kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        interrupt = signal.CTRL_BREAK_EVENT
+    else:
+        popen_kwargs = {}
+        interrupt = signal.SIGINT
+
+    # A file rather than a pipe, so an undrained pipe cannot block the server
+    with tempfile.TemporaryFile() as log:
+
+        def output():
+            log.seek(0)
+            return log.read().decode(errors="replace")
+
+        proc = subprocess.Popen(
+            ["tesseract-runtime", "apidoc", "--no-browser", "--port", str(free_port)],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            **popen_kwargs,
+        )
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                assert proc.poll() is None, f"apidoc exited early:\n{output()}"
+                assert time.monotonic() < deadline, f"apidoc not up:\n{output()}"
+                match = re.search(
+                    r"Serving OpenAPI docs for Tesseract .* at (\S+/docs)", output()
+                )
+                if match:
+                    try:
+                        docs = requests.get(match.group(1), timeout=1)
+                        break
+                    except (
+                        requests.exceptions.ConnectionError,
+                        requests.exceptions.Timeout,
+                    ):
+                        pass
+                time.sleep(0.1)
+
+            url = match.group(1)
+            assert url == f"http://127.0.0.1:{free_port}/docs"
+            assert docs.status_code == 200
+            assert docs.headers["content-type"].startswith("text/html")
+            assert "Press Ctrl+C to stop" in output()
+            schema = requests.get(url.replace("/docs", "/openapi.json"), timeout=5)
+            assert "/apply" in schema.json()["paths"]
+
+            proc.send_signal(interrupt)
+            returncode = proc.wait(timeout=30)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+        assert "Finished server process" in output(), output()
+        if os.name != "nt":
+            # Windows reports a process ended by Ctrl+Break as such, whatever
+            # it does on the way out.
+            assert returncode == 0, output()
+        with pytest.raises(requests.exceptions.ConnectionError):
+            requests.get(url, timeout=1)
+
+
 def test_abstract_eval_command(cli, cli_runner):
     input_shape = {"dtype": "float32", "shape": [4]}
     result = cli_runner.invoke(
@@ -217,7 +289,6 @@ def test_apply_command_binref(cli, cli_runner, dummy_tesseract_module, tmpdir):
         cli,
         ["apply", json.dumps({"inputs": test_input_binref})],
         catch_exceptions=False,
-        env={"TERM": "dumb", "COLUMNS": "1000"},
     )
     assert result.exit_code == 2
     assert "validation error" in result.stderr
@@ -535,10 +606,33 @@ def test_optional_arguments_stay_optional_in_cli(
     assert json.loads(result.stdout) == json.loads(expected)
 
 
+def test_apply_reports_malformed_json(cli, cli_runner):
+    result = cli_runner.invoke(cli, ["apply", '{"inputs": {"a": [1, 2'])
+    assert result.exit_code == 2
+    assert "Could not parse payload as JSON" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 def test_apply_fails_if_required_args_missing(cli, cli_runner):
     result = cli_runner.invoke(cli, ["apply", json.dumps({"inputs": {"a": [1, 2, 3]}})])
     assert result.exit_code == 2
-    assert "missing" in result.stderr
+    assert "inputs.b: Missing required field" in result.stderr
+
+
+def test_apply_reports_invalid_inputs_as_plain_lines(cli, cli_runner):
+    payload = {"inputs": {"a": [1, 2, 3], "b": "not an array", "c": 1}}
+    result = cli_runner.invoke(cli, ["apply", json.dumps(payload)])
+    assert result.exit_code == 2
+    lines = result.stderr.strip().splitlines()
+    assert lines[0] == "Invalid inputs (2 validation errors):"
+    assert lines[1].startswith("  inputs.b: ")
+    assert (
+        lines[2] == "  inputs.c: Unexpected field (expected one of: a, b, s, normalize)"
+    )
+    assert len(lines) == 3
+    # Neither a usage hint nor the rejected value itself
+    assert "Usage:" not in result.stderr
+    assert "not an array" not in result.stderr
 
 
 def test_stdout_redirect_cli():
