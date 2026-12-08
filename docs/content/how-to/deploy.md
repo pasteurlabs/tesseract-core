@@ -85,7 +85,7 @@ $ az acr login --name <registry-name>
 
 ## Deploying without a container engine
 
-If no container engine is available, serve the Tesseract from its source with `tesseract from-source serve`. It builds the Tesseract's environment on the host (its requirements plus the Tesseract runtime, which needs [uv](https://docs.astral.sh/uv/) or, for conda Tesseracts, conda), and runs `tesseract-runtime serve`, the same command that runs inside Tesseract containers, in it. It provides the same functionality as `tesseract serve` and `docker run myimage serve`, and can be queried the same way (e.g., with `curl` or via [`Tesseract.from_url`](#Tesseract.from_url) in the Python SDK):
+If no container engine is available, serve the Tesseract from its source with `tesseract from-source /path/to/tesseract serve`. It builds the Tesseract's environment on the host (its requirements plus the Tesseract runtime, which needs [uv](https://docs.astral.sh/uv/) or, for conda Tesseracts, conda), and runs `tesseract-runtime serve`, the same command that runs inside Tesseract containers, in it. It provides the same functionality as `tesseract serve` and `docker run myimage serve`, and can be queried the same way (e.g., with `curl` or via [`Tesseract.from_url`](#Tesseract.from_url) in the Python SDK):
 
 ```bash
 $ tesseract from-source /path/to/tesseract serve --host 0.0.0.0 --port 8000
