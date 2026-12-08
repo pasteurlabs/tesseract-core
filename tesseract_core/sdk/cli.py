@@ -1519,6 +1519,7 @@ def _exec_from_source(
             show_default=False,
         ),
     ] = None,
+    **runtime_options: Any,
 ) -> None:
     """Run the `tesseract-runtime` command of the same name, in the Tesseract's own environment.
 
@@ -1528,22 +1529,43 @@ def _exec_from_source(
     from .local_client import exec_runtime
 
     ctx = get_current_context()
-    settings = ctx.parent.obj
     api_path = engine.resolve_api_path(path)
-    python_executable = _build_venv(api_path, sync=not settings["no_sync"])
+    python_executable = _build_venv(api_path, sync=not ctx.parent.obj["no_sync"])
+    # The runtime takes its global options before the command only.
     exec_runtime(
         api_path,
-        [*settings["runtime_options"], ctx.info_name, *(args or [])],
+        [*_runtime_option_tokens(runtime_options), ctx.info_name, *(args or [])],
         python_executable,
     )
+
+
+_exec_from_source.__signature__ = inspect.Signature(
+    [
+        *list(inspect.signature(_exec_from_source).parameters.values())[:2],
+        *_runtime_option_params(),
+    ]
+)
+
+
+class _PassthroughCommand(typer.core.TyperCommand):
+    """Pick the runtime options out of what follows PATH, and pass on the rest."""
+
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
+        # `CMD PATH --help` is the runtime's help for CMD, so leave it in ARGS
+        # rather than letting this command take it as its own.
+        if any(arg in ctx.help_option_names for arg in args[1:]):
+            ctx.allow_interspersed_args = False
+        return super().parse_args(ctx, args)
 
 
 # Built once with Typer, so that it parses, reports errors and renders help
 # like every other command, and handed out under whatever name was asked for.
 _passthrough_template_app = typer.Typer(add_completion=False)
 _passthrough_template_app.command(
-    # Everything after PATH, including options and --help, is the runtime's.
-    context_settings={"allow_interspersed_args": False, "ignore_unknown_options": True},
+    cls=_PassthroughCommand,
+    # Runtime options are taken from anywhere after CMD; everything else
+    # (the command's own options and payload) is passed on in order.
+    context_settings={"allow_interspersed_args": True, "ignore_unknown_options": True},
 )(_exec_from_source)
 _PASSTHROUGH_TEMPLATE = typer.main.get_command(_passthrough_template_app)
 
@@ -1574,8 +1596,8 @@ from_source_app = typer.Typer(
     subcommand_metavar="CMD PATH [ARGS]...",
     help=(
         "Run a Tesseract from its source, without Docker.\n\n"
-        "`tesseract from-source [RUNTIME_OPTIONS] CMD PATH [ARGS]...` is "
-        "shorthand for `tesseract-runtime [RUNTIME_OPTIONS] CMD [ARGS]...` run "
+        "`tesseract from-source CMD PATH [ARGS]...` is shorthand for "
+        "`tesseract-runtime [RUNTIME_OPTIONS] CMD [ARGS]...` run "
         "in the Tesseract's own environment, with `TESSERACT_API_PATH` pointing "
         "at PATH: its source directory, or its `tesseract_api.py`. The "
         "environment (the Tesseract's requirements plus the Tesseract runtime) "
@@ -1584,14 +1606,15 @@ from_source_app = typer.Typer(
         "CMD is any `tesseract-runtime` command, such as `apply`, `jacobian`, "
         "`check-gradients`, `test`, `openapi-schema` or `serve`. Run "
         "`tesseract from-source CMD PATH --help` for what a command takes on "
-        "this Tesseract.\n\n"
+        "this Tesseract. Runtime options (such as `--output-format`) go after "
+        "PATH; `tesseract from-source CMD --help` lists them.\n\n"
         "Unlike a container, the Tesseract is not isolated: it shares this "
         "host's filesystem, network and user."
     ),
     epilog=(
         "Examples:\n\n"
         "  tesseract from-source apply examples/vectoradd @inputs.json\n\n"
-        "  tesseract from-source --output-format json+base64 apply examples/vectoradd @inputs.json\n\n"
+        "  tesseract from-source apply examples/vectoradd @inputs.json --output-format json+base64\n\n"
         "  tesseract from-source serve examples/vectoradd --port 8080\n\n"
         "  tesseract from-source apply examples/vectoradd --help"
     ),
@@ -1599,28 +1622,9 @@ from_source_app = typer.Typer(
 app.add_typer(from_source_app)
 
 
-def _from_source_callback(ctx: typer.Context, **options: Any) -> None:
-    ctx.obj = {
-        "no_sync": options.pop("no_sync"),
-        "runtime_options": _runtime_option_tokens(options),
-    }
-
-
-_from_source_callback.__signature__ = inspect.Signature(
-    [
-        inspect.Parameter(
-            "ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context
-        ),
-        inspect.Parameter(
-            "no_sync",
-            inspect.Parameter.KEYWORD_ONLY,
-            default=False,
-            annotation=NoSyncOption,
-        ),
-        *_runtime_option_params(),
-    ]
-)
-from_source_app.callback()(_from_source_callback)
+@from_source_app.callback()
+def _from_source_callback(ctx: typer.Context, no_sync: NoSyncOption = False) -> None:
+    ctx.obj = {"no_sync": no_sync}
 
 
 # List `build-venv` next to `build` in --help, rather than in definition order.
