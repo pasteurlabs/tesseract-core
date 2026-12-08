@@ -76,20 +76,20 @@ def test_from_source_is_shorthand_for_the_runtime(helloworld, tmp_path):
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"greeting": "Hello Osborne!"}
 
-    # Everything after PATH is the runtime's, global options before the command
-    # included, flags and repeatable ones too; PATH may also name the file.
+    # The runtime's global options may go before the command, after it or after
+    # the payload, flags included; PATH may also name the file.
     result = tesseract(
         "from-source",
         helloworld / "tesseract_api.py",
         "--output-path",
         tmp_path,
+        "apply",
         "--output-file",
         "result.json",
         "--profiling",
+        payload,
         "--gpu-transport",
         "none",
-        "apply",
-        payload,
     )
     assert result.returncode == 0, result.stderr
     assert json.loads((tmp_path / "result.json").read_text()) == {
@@ -130,6 +130,13 @@ def test_help_after_path_comes_from_the_tesseract(helloworld):
 
     # A command's help, schema included:
     result = tesseract("from-source", helloworld, "apply", "--help")
+    assert result.returncode == 0, result.stderr
+    assert "Greet a person" in result.stderr
+
+    # A global option after the command doesn't stop that.
+    result = tesseract(
+        "from-source", helloworld, "apply", "--output-format", "json", "--help"
+    )
     assert result.returncode == 0, result.stderr
     assert "Greet a person" in result.stderr
 
@@ -244,3 +251,9 @@ def test_serve_runs_in_the_foreground_until_interrupted(helloworld, free_port):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def test_global_option_missing_its_value_fails_loudly(helloworld):
+    result = tesseract("from-source", helloworld, "serve", "--host", "--debug")
+    assert result.returncode != 0
+    assert "requires an argument" in result.stderr

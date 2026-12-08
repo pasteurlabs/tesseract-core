@@ -53,8 +53,8 @@ $ tesseract from-source examples/vectoradd apply '{"inputs": {"a": ..., "b": ...
 `tesseract from-source PATH CMD ...` is shorthand for `tesseract-runtime CMD ...`,
 the command that runs inside every Tesseract, run in that environment. See its
 [CLI reference](../reference/tesseract-runtime-cli.md) for the available
-commands and options (global options such as `--output-format` go after PATH
-and before the command), or `tesseract from-source examples/vectoradd apply --help` for this
+commands and options (global options such as `--output-format` may go before
+or after the command), or `tesseract from-source examples/vectoradd apply --help` for this
 Tesseract's inputs.
 
 :::

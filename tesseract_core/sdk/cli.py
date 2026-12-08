@@ -3,6 +3,7 @@
 # Copyright 2025 Pasteur Labs. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import inspect
 import json
 import logging
 import re
@@ -15,8 +16,8 @@ from contextlib import nullcontext
 from enum import Enum
 from logging import getLogger
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Annotated, Any, NoReturn
+from types import SimpleNamespace, UnionType
+from typing import Annotated, Any, Literal, NoReturn, Union, get_args, get_origin
 
 import typer
 from jinja2 import Environment, PackageLoader, StrictUndefined
@@ -1433,32 +1434,93 @@ def build_venv(
     typer.echo(_build_venv(src, clear=clear))
 
 
-@app.command(
-    "from-source",
-    # Everything after PATH is the runtime's, options and --help included.
-    context_settings={"allow_interspersed_args": False},
-    help=(
-        "Run a Tesseract from its source, without Docker.\n\n"
-        "`tesseract from-source PATH ARGS...` is shorthand for "
-        "`tesseract-runtime ARGS...` run in the Tesseract's own environment, "
-        "with `TESSERACT_API_PATH` pointing at PATH: its source directory, or "
-        "its `tesseract_api.py`. The environment (the Tesseract's requirements "
-        "plus the Tesseract runtime) is built the first time it is needed and "
-        "whenever its requirements change; see `tesseract build-venv`.\n\n"
-        "Run `tesseract from-source PATH --help` for the commands this "
-        "Tesseract has, and `tesseract from-source PATH CMD --help` for what "
-        "one takes.\n\n"
-        "Unlike a container, the Tesseract is not isolated: it shares this "
-        "host's filesystem, network and user."
-    ),
-    epilog=(
-        "Examples:\n\n"
-        "  tesseract from-source examples/vectoradd apply @inputs.json\n\n"
-        "  tesseract from-source examples/vectoradd --output-format json+base64 apply @inputs.json\n\n"
-        "  tesseract from-source examples/vectoradd serve --port 8080\n\n"
-        "  tesseract from-source examples/vectoradd apply --help"
-    ),
-)
+def _runtime_option_params() -> list[inspect.Parameter]:
+    """The runtime's global options, as parameters of `tesseract from-source`.
+
+    Derived from the runtime config, like the options of `tesseract-runtime`
+    itself, so that the two cannot drift apart. They are only passed through:
+    the runtime validates them, so here it is enough to know which ones are
+    flags, which take a value, and which can be repeated.
+    """
+    from tesseract_core.runtime.config import RuntimeConfig
+
+    params = []
+    for name, field in RuntimeConfig.model_fields.items():
+        if name == "api_path":
+            continue  # That is PATH.
+        annotation = field.annotation
+        if get_origin(annotation) in (Union, UnionType):
+            (annotation,) = (a for a in get_args(annotation) if a is not type(None))
+
+        metavar = None
+        if annotation is bool:
+            option_type, default = bool, False
+        elif get_origin(annotation) is tuple:
+            option_type, default = list[str] | None, None
+            (item,) = (a for a in get_args(annotation) if a is not Ellipsis)
+            if get_origin(item) is Literal:
+                metavar = "<" + "|".join(get_args(item)) + ">"
+        else:
+            option_type, default = str | None, None
+            if get_origin(annotation) is Literal:
+                metavar = "<" + "|".join(get_args(annotation)) + ">"
+
+        flag = "--" + name.replace("_", "-")
+        params.append(
+            inspect.Parameter(
+                name,
+                inspect.Parameter.KEYWORD_ONLY,
+                default=default,
+                annotation=Annotated[
+                    option_type,
+                    typer.Option(
+                        flag,
+                        help="Passed on to `tesseract-runtime`.",
+                        metavar=metavar,
+                        show_default=False,
+                        rich_help_panel="Runtime options",
+                    ),
+                ],
+            )
+        )
+    return params
+
+
+def _runtime_option_tokens(options: dict[str, Any]) -> list[str]:
+    """Turn the given runtime options back into `tesseract-runtime` arguments."""
+    tokens = []
+    for name, value in options.items():
+        flag = "--" + name.replace("_", "-")
+        if value is True:
+            tokens.append(flag)
+        elif isinstance(value, list):
+            for item in value:
+                tokens += [flag, item]
+        elif value not in (None, False):
+            tokens += [flag, value]
+    return tokens
+
+
+class _FromSourceCommand(typer.core.TyperCommand):
+    """Pick the runtime's global options out of ARGS, and pass on the rest."""
+
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
+        # `PATH ... --help` is the runtime's help, so hold it back from this
+        # command and hand it on at the end of ARGS.
+        path_index = next(
+            (i for i, a in enumerate(args) if not a.startswith("-")), None
+        )
+        if path_index is None:
+            return super().parse_args(ctx, args)
+        rest = args[path_index + 1 :]
+        helps = [arg for arg in rest if arg in ctx.help_option_names]
+        rest = [arg for arg in rest if arg not in ctx.help_option_names]
+        remaining = super().parse_args(ctx, [*args[: path_index + 1], *rest])
+        if helps:
+            ctx.params["args"] = [*(ctx.params.get("args") or []), helps[0]]
+        return remaining
+
+
 def from_source(
     path: Annotated[
         str,
@@ -1477,13 +1539,61 @@ def from_source(
         ),
     ] = None,
     no_sync: NoSyncOption = False,
+    **runtime_options: Any,
 ) -> None:
     """Run `tesseract-runtime ARGS...` in the Tesseract's own environment."""
     from .local_client import exec_runtime
 
     api_path = engine.resolve_api_path(path)
     python_executable = _build_venv(api_path, sync=not no_sync)
-    exec_runtime(api_path, args or [], python_executable)
+    exec_runtime(
+        api_path,
+        [*_runtime_option_tokens(runtime_options), *(args or [])],
+        python_executable,
+    )
+
+
+# The runtime's global options, mirrored from its config, as options of this
+# command, so that click picks them out of ARGS wherever they are.
+from_source.__signature__ = inspect.Signature(
+    [
+        *(
+            p
+            for p in inspect.signature(from_source).parameters.values()
+            if p.kind is not inspect.Parameter.VAR_KEYWORD
+        ),
+        *_runtime_option_params(),
+    ]
+)
+app.command(
+    "from-source",
+    cls=_FromSourceCommand,
+    # Runtime options are picked out from anywhere; everything else (CMD, its
+    # own options and payload) is passed on in order.
+    context_settings={"allow_interspersed_args": True, "ignore_unknown_options": True},
+    help=(
+        "Run a Tesseract from its source, without Docker.\n\n"
+        "`tesseract from-source PATH ARGS...` is shorthand for "
+        "`tesseract-runtime ARGS...` run in the Tesseract's own environment, "
+        "with `TESSERACT_API_PATH` pointing at PATH: its source directory, or "
+        "its `tesseract_api.py`. The runtime's global options may also follow "
+        "the command; they are moved before it. The environment (the Tesseract's requirements "
+        "plus the Tesseract runtime) is built the first time it is needed and "
+        "whenever its requirements change; see `tesseract build-venv`.\n\n"
+        "Run `tesseract from-source PATH --help` for the commands this "
+        "Tesseract has, and `tesseract from-source PATH CMD --help` for what "
+        "one takes.\n\n"
+        "Unlike a container, the Tesseract is not isolated: it shares this "
+        "host's filesystem, network and user."
+    ),
+    epilog=(
+        "Examples:\n\n"
+        "  tesseract from-source examples/vectoradd apply @inputs.json\n\n"
+        "  tesseract from-source examples/vectoradd apply --output-format json+base64 @inputs.json\n\n"
+        "  tesseract from-source examples/vectoradd serve --port 8080\n\n"
+        "  tesseract from-source examples/vectoradd apply --help"
+    ),
+)(from_source)
 
 
 # List `build-venv` next to `build` in --help, rather than in definition order.
