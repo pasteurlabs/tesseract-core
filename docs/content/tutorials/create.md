@@ -142,7 +142,7 @@ From Python, pass the test case to the `test` method, which raises an `Assertion
 ...     helloworld.test(test_case)
 ```
 
-From the command line, use `tesseract from-source test` and pass the file with the `@` prefix. It runs in the same environment that `from_source` created:
+From the command line, use `tesseract from-source /path/to/tesseract test` and pass the file with the `@` prefix. It runs in the same environment that `from_source` created:
 
 ```bash
 $ tesseract from-source . test @test_cases/test_apply.json
