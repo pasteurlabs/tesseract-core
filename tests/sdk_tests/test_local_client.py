@@ -1012,6 +1012,24 @@ def example_copy(tmp_path):
     return copy
 
 
+def _environment_dir(api_path: Path) -> Path:
+    """Where the environment for the Tesseract's current requirements lives."""
+    stamp = venv_provision._expected_stamp(
+        *venv_provision._declared_requirements(api_path)
+    )
+    return venv_provision._environment_dir(
+        api_path.parent / venv_provision._MANAGED_VENV_NAME, stamp
+    )
+
+
+def _fake_build(dest, build_config, requirements_file):
+    """Stands in for `_build_pip_venv`: an interpreter file and nothing else."""
+    python = venv_provision._python_in(dest)
+    python.parent.mkdir(parents=True)
+    python.touch()
+    return python
+
+
 def test_an_environment_is_built_even_when_this_one_would_do(
     example_copy, dummy_tesseract_package
 ):
@@ -1036,7 +1054,7 @@ def test_an_environment_is_built_even_when_this_one_would_do(
         chosen = venv_provision.resolve_python_executable(api_path)
 
         assert chosen != Path(sys.executable)
-        assert chosen == venv_provision._python_in(
+        assert chosen.is_relative_to(
             api_path.parent / venv_provision._MANAGED_VENV_NAME
         )
 
@@ -1077,7 +1095,7 @@ def test_an_environment_built_once_is_reused(dummy_tesseract_package):
     (dummy_tesseract_package / "tesseract_requirements.txt").write_text("cowsay\n")
 
     first = venv_provision.resolve_python_executable(api_path)
-    assert first == venv_provision._python_in(
+    assert first.is_relative_to(
         dummy_tesseract_package / venv_provision._MANAGED_VENV_NAME
     )
 
@@ -1101,7 +1119,7 @@ def test_an_incomplete_environment_is_completed(example_copy):
     than trusting the directory's existence.
     """
     api_path = example_copy("localpackage")
-    venv = api_path.parent / venv_provision._MANAGED_VENV_NAME
+    venv = _environment_dir(api_path)
 
     venv_provision._create_venv(venv)
     assert not (venv / venv_provision._STAMP_NAME).exists()
@@ -1115,7 +1133,7 @@ def test_an_incomplete_environment_is_completed(example_copy):
 def test_a_removed_interpreter_is_not_trusted(example_copy):
     """A stamp on its own is not enough; the interpreter has to be there too."""
     api_path = example_copy("localpackage")
-    venv = api_path.parent / venv_provision._MANAGED_VENV_NAME
+    venv = _environment_dir(api_path)
 
     stamp = venv_provision._expected_stamp(
         *venv_provision._declared_requirements(api_path)
@@ -1375,10 +1393,7 @@ def test_concurrent_resolves_build_once(dummy_tesseract_package, monkeypatch):
     def build(dest, build_config, requirements_file):
         builds.append(dest)
         time.sleep(0.5)
-        python = venv_provision._python_in(dest)
-        python.parent.mkdir(parents=True)
-        python.touch()
-        return python
+        return _fake_build(dest, build_config, requirements_file)
 
     monkeypatch.setattr(venv_provision, "_build_pip_venv", build)
     threads = [
@@ -1485,6 +1500,133 @@ def test_a_rebuild_drops_packages_no_longer_declared(dummy_tesseract_package):
 
     requirements.write_text("")
     assert not has_cowsay(venv_provision.resolve_python_executable(api_path))
+
+
+def test_a_stale_environment_outlives_the_tesseract_running_from_it(
+    dummy_tesseract_package, monkeypatch
+):
+    """Changing the requirements while a Tesseract is served leaves its environment be.
+
+    The rebuild goes into a new environment beside the old one, which is only
+    deleted by a build after the Tesseract running from it is gone. Rebuilding
+    in place used to delete the environment out from under it.
+    """
+    api_path = dummy_tesseract_package / "tesseract_api.py"
+    requirements = dummy_tesseract_package / "tesseract_requirements.txt"
+    root = dummy_tesseract_package / venv_provision._MANAGED_VENV_NAME
+
+    with Tesseract.from_source(api_path) as tess:
+        served_from = _environment_dir(api_path)
+        assert served_from.is_dir()
+
+        # Only the served environment needs to be real.
+        monkeypatch.setattr(venv_provision, "_build_pip_venv", _fake_build)
+        requirements.write_text("packaging\n")
+        rebuilt = venv_provision.resolve_python_executable(api_path)
+
+        assert not rebuilt.is_relative_to(served_from)
+        assert (root / venv_provision._CURRENT_NAME).read_text() == (
+            _environment_dir(api_path).name
+        )
+        assert venv_provision._stamp_matches(
+            served_from, venv_provision._read_stamp(served_from)
+        )
+        a = np.array([1.0, 2.0], dtype=np.float32)
+        result = tess.apply({"a": a, "b": a, "s": 1.0})
+        np.testing.assert_array_equal(result["result"], 2 * a)
+
+    requirements.write_text("packaging>=1\n")
+    venv_provision.resolve_python_executable(api_path)
+
+    assert not served_from.exists()
+    assert not venv_provision._in_use_lock_path(served_from).exists()
+
+
+def test_only_environments_nobody_holds_are_pruned(
+    dummy_tesseract_package, monkeypatch
+):
+    """A build deletes every other environment, unless something holds it."""
+    api_path = dummy_tesseract_package / "tesseract_api.py"
+    requirements = dummy_tesseract_package / "tesseract_requirements.txt"
+    monkeypatch.setattr(venv_provision, "_build_pip_venv", _fake_build)
+
+    requirements.write_text("held\n")
+    held = venv_provision.acquire_environment(api_path)
+    requirements.write_text("released\n")
+    released = venv_provision.acquire_environment(api_path)
+    released.release()
+    # The way a caller handed only an interpreter holds its environment.
+    held_by_interpreter = venv_provision.hold_environment(released.python_executable)
+
+    requirements.write_text("newest\n")
+    venv_provision.acquire_environment(api_path).release()
+    assert held.python_executable.is_file()
+    assert released.python_executable.is_file()
+
+    held.release()
+    held_by_interpreter.release()
+    requirements.write_text("newer still\n")
+    venv_provision.acquire_environment(api_path).release()
+    assert not held.python_executable.exists()
+    assert not released.python_executable.exists()
+
+    # An interpreter we did not build holds nothing, and needs nothing held.
+    assert venv_provision.hold_environment(sys.executable).lock_fd is None
+
+
+def test_an_environment_in_the_old_layout_is_replaced(
+    dummy_tesseract_package, monkeypatch
+):
+    """SDKs before per-stamp environments built straight into `.tesseract-venv`."""
+    api_path = dummy_tesseract_package / "tesseract_api.py"
+    root = dummy_tesseract_package / venv_provision._MANAGED_VENV_NAME
+    _fake_build(root, None, None)
+    (root / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    venv_provision._write_stamp(root, "made by an older SDK")
+    monkeypatch.setattr(venv_provision, "_build_pip_venv", _fake_build)
+
+    python = venv_provision.resolve_python_executable(api_path)
+
+    assert python == venv_provision._python_in(_environment_dir(api_path))
+    assert not (root / "pyvenv.cfg").exists()
+    assert not venv_provision._python_in(root).exists()
+
+
+_HOLD_A_SHARED_LOCK = """
+import sys
+from pathlib import Path
+from tesseract_core.sdk.file_lock import lock_file
+
+lock = lock_file(Path(sys.argv[1]), shared=True)
+print("locked", flush=True)
+sys.stdin.read()
+"""
+
+
+def test_shared_locks_exclude_only_exclusive_ones(tmp_path):
+    """Across processes, since that is where locks have to work."""
+    from tesseract_core.sdk.file_lock import lock_file
+
+    path = tmp_path / "env.lock"
+    holder = subprocess.Popen(
+        [sys.executable, "-c", _HOLD_A_SHARED_LOCK, str(path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "locked"
+
+        shared = lock_file(path, shared=True, blocking=False)
+        assert shared is not None
+        shared.release()
+        assert lock_file(path, shared=False, blocking=False) is None
+    finally:
+        holder.communicate("")
+
+    exclusive = lock_file(path, shared=False, blocking=False)
+    assert exclusive is not None
+    exclusive.release()
 
 
 def test_a_failed_install_points_at_python_version(dummy_tesseract_package):

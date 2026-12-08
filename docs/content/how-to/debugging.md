@@ -27,6 +27,8 @@ This approach is particularly useful for:
 - Running unit tests against your Tesseract
 - Debugging with Python debuggers like `pdb` or IDE debuggers
 
+(debugging-tesseract-runtime)=
+
 ### Using `tesseract-runtime`
 
 `tesseract-runtime` calls the same endpoints from the command line:
@@ -39,7 +41,7 @@ This approach is particularly useful for:
    $ tesseract-runtime apply '{"inputs": {"name": "Tessie"}}'
    ```
 
-If you have served the Tesseract with `Tesseract.from_source` before, you can skip the first two steps. The environment it built in `.tesseract-venv`, next to `tesseract_api.py`, already contains the runtime and the Tesseract's dependencies, so `.tesseract-venv/bin/tesseract-runtime` works as is.
+`Tesseract.from_source` keeps the environments it builds in `.tesseract-venv`, next to `tesseract_api.py`. Their layout there is internal and changes whenever the requirements do, so don't call `tesseract-runtime` from inside it by path; install it into an environment of your own as above.
 
 (debug-mode)=
 
