@@ -88,9 +88,9 @@ $ az acr login --name <registry-name>
 If no container engine is available, serve the Tesseract from its source with `tesseract from-source serve`. It builds the Tesseract's environment on the host (its requirements plus the Tesseract runtime, which needs [uv](https://docs.astral.sh/uv/) or, for conda Tesseracts, conda), and runs `tesseract-runtime serve`, the same command that runs inside Tesseract containers, in it. It provides the same functionality as `tesseract serve` and `docker run myimage serve`, and can be queried the same way (e.g., with `curl` or via [`Tesseract.from_url`](#Tesseract.from_url) in the Python SDK):
 
 ```bash
-$ tesseract from-source serve /path/to/tesseract --host 0.0.0.0 --port 8000
+$ tesseract from-source /path/to/tesseract serve --host 0.0.0.0 --port 8000
 ```
 
 Unlike `tesseract serve`, it runs in the foreground until stopped. Where the machine that serves the Tesseract has no network access, as on many HPC compute nodes, build the environment beforehand with `tesseract build-venv /path/to/tesseract` (e.g., on a login node), and pass `--no-sync` so that serving never tries to build it.
 
-The server supports the same endpoints and options as containerized Tesseracts. Run `tesseract from-source serve /path/to/tesseract --help` for details. To view a Tesseract's API docs in your browser, run `tesseract from-source apidoc /path/to/tesseract`. For a complete HPC example, see the [HPC deployment tutorial](https://si-tesseract.discourse.group/t/deploying-and-interacting-with-tesseracts-on-hpc-clusters-using-tesseract-runtime-serve/104).
+The server supports the same endpoints and options as containerized Tesseracts. Run `tesseract from-source /path/to/tesseract serve --help` for details. To view a Tesseract's API docs in your browser, run `tesseract from-source /path/to/tesseract apidoc`. For a complete HPC example, see the [HPC deployment tutorial](https://si-tesseract.discourse.group/t/deploying-and-interacting-with-tesseracts-on-hpc-clusters-using-tesseract-runtime-serve/104).

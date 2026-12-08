@@ -41,7 +41,7 @@ Download the {download}`Tesseract examples </downloads/examples.zip>` and unpack
 `tesseract from-source` does the same from the command line, building and reusing the same environment:
 
 ```bash
-$ tesseract from-source apply examples/helloworld '{"inputs": {"name": "Osborne"}}'
+$ tesseract from-source examples/helloworld apply '{"inputs": {"name": "Osborne"}}'
 {"greeting":"Hello Osborne!"}
 ```
 
@@ -52,7 +52,7 @@ $ tesseract from-source apply examples/helloworld '{"inputs": {"name": "Osborne"
 Serve the Tesseract from its source, building its environment if needed, and send it requests:
 
 ```bash
-$ tesseract from-source serve examples/helloworld --port 8080 &
+$ tesseract from-source examples/helloworld serve --port 8080 &
 $ curl -d '{"inputs": {"name": "Osborne"}}' \
        -H "Content-Type: application/json" \
        http://127.0.0.1:8080/apply

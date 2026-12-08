@@ -145,7 +145,7 @@ From Python, pass the test case to the `test` method, which raises an `Assertion
 From the command line, use `tesseract from-source test` and pass the file with the `@` prefix. It runs in the same environment that `from_source` created:
 
 ```bash
-$ tesseract from-source test . @test_cases/test_apply.json
+$ tesseract from-source . test @test_cases/test_apply.json
 {"status":"passed","message":"","endpoint":"apply"}
 ```
 

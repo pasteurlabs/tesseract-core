@@ -32,7 +32,7 @@ Tesseract's own environment (its requirements plus the Tesseract runtime) in
 `.tesseract-venv` next to `tesseract_api.py`, and later calls reuse it:
 
 ```bash
-$ tesseract from-source apply examples/vectoradd @examples/vectoradd/example_inputs.json
+$ tesseract from-source examples/vectoradd apply @examples/vectoradd/example_inputs.json
 {"result":{"object_type":"array","shape":[3],"dtype":"float64","data":{"buffer":[5.0,7.0,9.0],"encoding":"json"}}}
 ```
 
@@ -47,14 +47,14 @@ For small payloads, you can also pass JSON inline:
 % skip: next "abbreviated payload"
 
 ```bash
-$ tesseract from-source apply examples/vectoradd '{"inputs": {"a": ..., "b": ...}}'
+$ tesseract from-source examples/vectoradd apply '{"inputs": {"a": ..., "b": ...}}'
 ```
 
-`tesseract from-source CMD PATH ...` is shorthand for `tesseract-runtime CMD ...`,
+`tesseract from-source PATH CMD ...` is shorthand for `tesseract-runtime CMD ...`,
 the command that runs inside every Tesseract, run in that environment. See its
 [CLI reference](../reference/tesseract-runtime-cli.md) for the available
-commands and options (global options such as `--output-format` go before the
-command), or `tesseract from-source apply examples/vectoradd --help` for this
+commands and options (global options such as `--output-format` go after PATH
+and before the command), or `tesseract from-source examples/vectoradd apply --help` for this
 Tesseract's inputs.
 
 :::
@@ -67,13 +67,13 @@ it with Ctrl+C:
 
 % invisible-code-block: bash
 %
-% $ tesseract from-source serve examples/vectoradd --port 8080 > /dev/null 2>&1 & echo $! > "$DOC_TMPDIR/serve.pid"
+% $ tesseract from-source examples/vectoradd serve --port 8080 > /dev/null 2>&1 & echo $! > "$DOC_TMPDIR/serve.pid"
 % $ for i in $(seq 60); do curl -sf http://127.0.0.1:8080/health > /dev/null && break; sleep 0.5; done
 
 % skip: next "long-running server, started in the background above"
 
 ```bash
-$ tesseract from-source serve examples/vectoradd --port 8080
+$ tesseract from-source examples/vectoradd serve --port 8080
 ```
 
 Then, from a second terminal, post to its `/apply` endpoint:
@@ -141,7 +141,7 @@ expect the 3×3 identity matrix:
 :sync: cli
 
 ```bash
-$ tesseract from-source jacobian examples/vectoradd @examples/vectoradd/example_jacobian_inputs.json
+$ tesseract from-source examples/vectoradd jacobian @examples/vectoradd/example_jacobian_inputs.json
 {"result":{"a":{"object_type":"array","shape":[3,3],"dtype":"float64","data":{"buffer":[[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]],"encoding":"json"}}}}
 ```
 
@@ -225,7 +225,7 @@ schema in [OpenAPI](https://swagger.io/specification/) format:
 :sync: cli
 
 ```bash
-$ tesseract from-source openapi-schema examples/vectoradd
+$ tesseract from-source examples/vectoradd openapi-schema
 ```
 
 :::

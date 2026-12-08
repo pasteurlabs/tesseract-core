@@ -28,13 +28,13 @@ This approach is particularly useful for:
 
 ### Using `tesseract from-source`
 
-`tesseract from-source` calls the same endpoints from the command line, as a single command in the foreground. `tesseract from-source CMD PATH` runs `tesseract-runtime CMD` in the environment `Tesseract.from_source` uses, building it first if needed:
+`tesseract from-source` calls the same endpoints from the command line, as a single command in the foreground. `tesseract from-source PATH CMD` runs `tesseract-runtime CMD` in the environment `Tesseract.from_source` uses, building it first if needed:
 
 ```bash
-$ tesseract from-source apply /path/to/your/tesseract '{"inputs": {"name": "Tessie"}}'
+$ tesseract from-source /path/to/your/tesseract apply '{"inputs": {"name": "Tessie"}}'
 ```
 
-The runtime's global options below (such as `--profiling`) go before the command, as with `tesseract-runtime`: `tesseract from-source --profiling apply /path/to/your/tesseract ...`.
+The runtime's global options below (such as `--profiling`) go after PATH and before the command, as with `tesseract-runtime`: `tesseract from-source /path/to/your/tesseract --profiling apply ...`.
 
 (debug-mode)=
 
