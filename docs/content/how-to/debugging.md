@@ -34,7 +34,7 @@ This approach is particularly useful for:
 $ tesseract from-source apply /path/to/your/tesseract '{"inputs": {"name": "Tessie"}}'
 ```
 
-The runtime's global options below (such as `--profiling`) go before the command, as with `tesseract-runtime`: `tesseract from-source --profiling apply /path/to/your/tesseract ...`.
+The runtime's global options below (such as `--profiling`) can go anywhere after the command: `tesseract from-source apply /path/to/your/tesseract ... --profiling`.
 
 (debug-mode)=
 

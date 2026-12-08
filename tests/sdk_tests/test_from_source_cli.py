@@ -76,20 +76,20 @@ def test_from_source_is_shorthand_for_the_runtime(helloworld, tmp_path):
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"greeting": "Hello Osborne!"}
 
-    # Global runtime options go before the command, as with tesseract-runtime,
+    # Global runtime options are passed through with the rest, after PATH,
     # including flags and repeatable ones; PATH may also name the file.
     result = tesseract(
         "from-source",
+        "apply",
+        helloworld / "tesseract_api.py",
         "--output-path",
         tmp_path,
         "--output-file",
         "result.json",
+        payload,
         "--profiling",
         "--gpu-transport",
         "none",
-        "apply",
-        helloworld / "tesseract_api.py",
-        payload,
     )
     assert result.returncode == 0, result.stderr
     assert json.loads((tmp_path / "result.json").read_text()) == {

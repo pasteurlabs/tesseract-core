@@ -4,7 +4,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import copy
-import inspect
 import json
 import logging
 import re
@@ -17,8 +16,8 @@ from contextlib import nullcontext
 from enum import Enum
 from logging import getLogger
 from pathlib import Path
-from types import SimpleNamespace, UnionType
-from typing import Annotated, Any, Literal, NoReturn, Union, get_args, get_origin
+from types import SimpleNamespace
+from typing import Annotated, Any, NoReturn
 
 import typer
 from jinja2 import Environment, PackageLoader, StrictUndefined
@@ -1435,73 +1434,6 @@ def build_venv(
     typer.echo(_build_venv(src, clear=clear))
 
 
-def _runtime_option_params() -> list[inspect.Parameter]:
-    """The runtime's global options, as parameters of `tesseract from-source`.
-
-    Derived from the runtime config, like the options of `tesseract-runtime`
-    itself, so that the two cannot drift apart. They are only passed through:
-    the runtime validates them, so here it is enough to know which ones are
-    flags, which take a value, and which can be repeated.
-    """
-    from tesseract_core.runtime.config import RuntimeConfig
-
-    params = []
-    for name, field in RuntimeConfig.model_fields.items():
-        if name == "api_path":
-            continue  # That is PATH.
-        annotation = field.annotation
-        if get_origin(annotation) in (Union, UnionType):
-            (annotation,) = (a for a in get_args(annotation) if a is not type(None))
-
-        metavar = None
-        if annotation is bool:
-            option_type, default = bool, False
-        elif get_origin(annotation) is tuple:
-            option_type, default = list[str] | None, None
-            (item,) = (a for a in get_args(annotation) if a is not Ellipsis)
-            if get_origin(item) is Literal:
-                metavar = "<" + "|".join(get_args(item)) + ">"
-        else:
-            option_type, default = str | None, None
-            if get_origin(annotation) is Literal:
-                metavar = "<" + "|".join(get_args(annotation)) + ">"
-
-        flag = "--" + name.replace("_", "-")
-        params.append(
-            inspect.Parameter(
-                name,
-                inspect.Parameter.KEYWORD_ONLY,
-                default=default,
-                annotation=Annotated[
-                    option_type,
-                    typer.Option(
-                        flag,
-                        help="Passed on to `tesseract-runtime`.",
-                        metavar=metavar,
-                        show_default=False,
-                        rich_help_panel="Runtime options",
-                    ),
-                ],
-            )
-        )
-    return params
-
-
-def _runtime_option_tokens(options: dict[str, Any]) -> list[str]:
-    """Turn the given runtime options back into `tesseract-runtime` arguments."""
-    tokens = []
-    for name, value in options.items():
-        flag = "--" + name.replace("_", "-")
-        if value is True:
-            tokens.append(flag)
-        elif isinstance(value, list):
-            for item in value:
-                tokens += [flag, item]
-        elif value not in (None, False):
-            tokens += [flag, value]
-    return tokens
-
-
 def _exec_from_source(
     path: Annotated[
         str,
@@ -1533,7 +1465,7 @@ def _exec_from_source(
     python_executable = _build_venv(api_path, sync=not settings["no_sync"])
     exec_runtime(
         api_path,
-        [*settings["runtime_options"], ctx.info_name, *(args or [])],
+        [ctx.info_name, *(args or [])],
         python_executable,
     )
 
@@ -1574,8 +1506,8 @@ from_source_app = typer.Typer(
     subcommand_metavar="CMD PATH [ARGS]...",
     help=(
         "Run a Tesseract from its source, without Docker.\n\n"
-        "`tesseract from-source [RUNTIME_OPTIONS] CMD PATH [ARGS]...` is "
-        "shorthand for `tesseract-runtime [RUNTIME_OPTIONS] CMD [ARGS]...` run "
+        "`tesseract from-source CMD PATH [ARGS]...` is "
+        "shorthand for `tesseract-runtime CMD [ARGS]...` run "
         "in the Tesseract's own environment, with `TESSERACT_API_PATH` pointing "
         "at PATH: its source directory, or its `tesseract_api.py`. The "
         "environment (the Tesseract's requirements plus the Tesseract runtime) "
@@ -1591,7 +1523,7 @@ from_source_app = typer.Typer(
     epilog=(
         "Examples:\n\n"
         "  tesseract from-source apply examples/vectoradd @inputs.json\n\n"
-        "  tesseract from-source --output-format json+base64 apply examples/vectoradd @inputs.json\n\n"
+        "  tesseract from-source apply examples/vectoradd @inputs.json --output-format json+base64\n\n"
         "  tesseract from-source serve examples/vectoradd --port 8080\n\n"
         "  tesseract from-source apply examples/vectoradd --help"
     ),
@@ -1599,28 +1531,9 @@ from_source_app = typer.Typer(
 app.add_typer(from_source_app)
 
 
-def _from_source_callback(ctx: typer.Context, **options: Any) -> None:
-    ctx.obj = {
-        "no_sync": options.pop("no_sync"),
-        "runtime_options": _runtime_option_tokens(options),
-    }
-
-
-_from_source_callback.__signature__ = inspect.Signature(
-    [
-        inspect.Parameter(
-            "ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context
-        ),
-        inspect.Parameter(
-            "no_sync",
-            inspect.Parameter.KEYWORD_ONLY,
-            default=False,
-            annotation=NoSyncOption,
-        ),
-        *_runtime_option_params(),
-    ]
-)
-from_source_app.callback()(_from_source_callback)
+@from_source_app.callback()
+def _from_source_callback(ctx: typer.Context, no_sync: NoSyncOption = False) -> None:
+    ctx.obj = {"no_sync": no_sync}
 
 
 # List `build-venv` next to `build` in --help, rather than in definition order.
