@@ -606,10 +606,17 @@ def test_optional_arguments_stay_optional_in_cli(
     assert json.loads(result.stdout) == json.loads(expected)
 
 
+def test_apply_reports_malformed_json(cli, cli_runner):
+    result = cli_runner.invoke(cli, ["apply", '{"inputs": {"a": [1, 2'])
+    assert result.exit_code == 2
+    assert "Could not parse payload as JSON" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 def test_apply_fails_if_required_args_missing(cli, cli_runner):
     result = cli_runner.invoke(cli, ["apply", json.dumps({"inputs": {"a": [1, 2, 3]}})])
     assert result.exit_code == 2
-    assert "inputs.b: Field required" in result.stderr
+    assert "inputs.b: Missing required field" in result.stderr
 
 
 def test_apply_reports_invalid_inputs_as_plain_lines(cli, cli_runner):
@@ -619,7 +626,9 @@ def test_apply_reports_invalid_inputs_as_plain_lines(cli, cli_runner):
     lines = result.stderr.strip().splitlines()
     assert lines[0] == "Invalid inputs (2 validation errors):"
     assert lines[1].startswith("  inputs.b: ")
-    assert lines[2] == "  inputs.c: Extra inputs are not permitted"
+    assert (
+        lines[2] == "  inputs.c: Unexpected field (expected one of: a, b, s, normalize)"
+    )
     assert len(lines) == 3
     # Neither a usage hint nor the rejected value itself
     assert "Usage:" not in result.stderr

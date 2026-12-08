@@ -32,12 +32,13 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
     ValidationInfo,
+    WrapValidator,
     create_model,
     field_validator,
 )
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 from pydantic.dataclasses import is_pydantic_dataclass
-from pydantic_core import PydanticSerializationError
+from pydantic_core import PydanticCustomError, PydanticSerializationError
 from typing_extensions import NotRequired, Required, is_typeddict
 from typing_extensions import TypedDict as ExtTypedDict
 
@@ -730,6 +731,50 @@ def _is_regex_pattern(pattern: str) -> bool:
     return "\\" in pattern
 
 
+def _describe_path(path: Sequence[str | object]) -> str:
+    """Render a path for humans, with placeholders where any index or key goes."""
+    parts = []
+    for part in path:
+        if part is SEQ_INDEX_SENTINEL:
+            parts.append("[<index>]")
+        elif part is DICT_INDEX_SENTINEL:
+            parts.append("{<key>}")
+        else:
+            parts.append(part)
+    return ".".join(parts)
+
+
+def _differentiable_path_type(paths: Iterable[tuple], kind: str) -> type:
+    """Return a type that accepts a path to any of the given differentiable arrays.
+
+    An invalid path raises a single error that lists the valid paths. A plain union
+    would raise one error per path.
+    """
+    path_type = Union[tuple(_pattern_to_type(_path_to_pattern(p)) for p in paths)]  # noqa: UP007
+    valid_paths = ", ".join(_describe_path(p) for p in paths)
+
+    def validate(value: Any, handler: Callable[[Any], Any]) -> Any:
+        if not isinstance(value, str):
+            shown = repr(value)
+            if len(shown) > 50:
+                shown = f"{shown[:47]}..."
+            raise PydanticCustomError(
+                "string_type",
+                "Differentiable {kind} path must be a string, got {value} of type {type}",
+                {"kind": kind, "value": shown, "type": type(value).__name__},
+            )
+        try:
+            return handler(value)
+        except ValidationError as exc:
+            raise PydanticCustomError(
+                "invalid_differentiable_path",
+                "'{path}' is not a differentiable {kind} (valid paths: {valid_paths})",
+                {"path": value, "kind": kind, "valid_paths": valid_paths},
+            ) from exc
+
+    return Annotated[path_type, WrapValidator(validate)]
+
+
 def input_path_validator(path: str, info: ValidationInfo) -> str:
     """Validate that the given path points to a valid input key."""
     if "[" in path or "{" in path:
@@ -771,12 +816,8 @@ def create_gradient_schema(
         _path_to_pattern(path): obj for path, obj in diffable_output_paths.items()
     }
 
-    diffable_input_type = Union[  # noqa: UP007
-        tuple(_pattern_to_type(p) for p in diffable_input_patterns)
-    ]
-    diffable_output_type = Union[  # noqa: UP007
-        tuple(_pattern_to_type(p) for p in diffable_output_patterns)
-    ]
+    diffable_input_type = _differentiable_path_type(diffable_input_paths, "input")
+    diffable_output_type = _differentiable_path_type(diffable_output_paths, "output")
 
     def _find_annotation_from_path(path_patterns: dict, concrete_path: str) -> type:
         """Find the PydanticArrayAnnotation for a given concrete path."""
