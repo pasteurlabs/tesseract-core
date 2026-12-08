@@ -31,7 +31,7 @@ from typing import (
 
 import requests
 import typer
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from pydantic_core import from_json
 
 # typer vendors its own click (and does not depend on click), so these names
@@ -62,6 +62,7 @@ from tesseract_core.runtime.testing.finite_differences import (
     CheckGradientsSpec,
     run_gradient_check,
 )
+from tesseract_core.runtime.validation_errors import reword_message
 
 CONFIG_FIELDS = {
     str(field_name): field.annotation
@@ -151,6 +152,22 @@ def _prettify_docstring(docstr: str) -> str:
     return "\n".join([docstring_lines[0].lstrip(), dedented_lines])
 
 
+def _format_validation_error(error: ValidationError, schema: type[BaseModel]) -> str:
+    """Render a payload validation error as one plain line per problem.
+
+    Each line names the location of the offending value and what is wrong with it.
+    The input value itself is left out: it is what the caller just sent, and may be
+    large (an encoded array, a file's contents).
+    """
+    count = error.error_count()
+    lines = [f"Invalid inputs ({count} validation error{'s' if count != 1 else ''}):"]
+    for err in error.errors(include_url=False, include_input=False):
+        location = ".".join(str(part) for part in err["loc"]) or "<payload>"
+        message = reword_message(err, schema).replace("\n", "\n    ")
+        lines.append(f"  {location}: {message}")
+    return "\n".join(lines)
+
+
 def _parse_payload(value: Any) -> dict[str, Any]:
     """Callback to parse Tesseract input arguments provided in the CLI."""
     if not isinstance(value, str):
@@ -164,7 +181,10 @@ def _parse_payload(value: Any) -> dict[str, Any]:
             raise BadParameter(f"Could not read data from path {value}.") from e
 
     # Use pydantic from_json here because it is much faster, and the payload may be large.
-    return from_json(value)
+    try:
+        return from_json(value)
+    except ValueError as e:
+        raise BadParameter(f"Could not parse payload as JSON: {e}") from e
 
 
 def _parse_eps_for(values: list[str]) -> dict[str, float]:
@@ -662,10 +682,10 @@ def _create_user_defined_cli_command(
                     context={"base_dir": input_path},
                 )
             except ValidationError as e:
-                raise BadParameter(
-                    str(e),
-                    param_hint="payload",
-                ) from e
+                # The command was used correctly; the data it was given is invalid.
+                # Report that as plain lines, not as a usage error.
+                typer.echo(_format_validation_error(e, InputSchema), err=True)
+                raise typer.Exit(code=2) from e
 
         if output_path:
             Path(output_path).mkdir(parents=True, exist_ok=True)

@@ -469,6 +469,10 @@ def test_post_abstract_eval_throws_validation_errors(http_client):
     assert "missing" in error_types
     assert "extra_forbidden" in error_types
 
+    extra = next(e for e in errors if e["type"] == "extra_forbidden")
+    assert extra["loc"] == ["body", "what"]
+    assert extra["msg"] == "Unexpected field (expected one of: inputs)"
+
 
 def test_get_openapi_schema(http_client):
     response = http_client.get("/openapi.json")
