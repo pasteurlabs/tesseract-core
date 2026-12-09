@@ -21,6 +21,7 @@ building-blocks/file_io.md
 building-blocks/binref_passthrough.md
 building-blocks/finitediff.md
 building-blocks/gradient-fallbacks.md
+building-blocks/python_function.md
 ```
 
 This is a gallery of small Tesseract examples, each showing one feature, that can act as starting points to define your own Tesseracts.
@@ -135,6 +136,14 @@ Useful for prototyping and complex nested schemas. _(Experimental)_
 
 Derive missing gradient endpoints (JVP, VJP, Jacobian) from ones you have
 already implemented. _(Experimental)_
+:::
+
+:::{grid-item-card} Function-valued inputs
+:link: building-blocks/python_function
+:link-type: doc
+
+Accept a function as an input, given as Python source code and checked against
+a declared signature. _(Experimental)_
 :::
 
 ::::

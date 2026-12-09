@@ -29,6 +29,7 @@ from .paths import (
     OutputPath,
     require_file,
 )
+from .python_function import PythonFunction
 from .tesseract_reference import TesseractReference
 from .vjp_cache import set_jax_vjp_cache_size
 
@@ -48,6 +49,7 @@ for _obj in (
     BinrefWriter,
     InputPath,
     OutputPath,
+    PythonFunction,
     TesseractReference,
     require_file,
     set_jax_vjp_cache_size,
@@ -71,6 +73,7 @@ __all__ = [
     "InputPath",
     "LazySequence",
     "OutputPath",
+    "PythonFunction",
     "TesseractReference",
     "finite_difference_jacobian",
     "finite_difference_jvp",
