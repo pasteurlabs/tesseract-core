@@ -517,7 +517,11 @@ def test_no_command_option_shares_a_config_option_name(cli):
 
 
 def test_unknown_option_before_command(cli, cli_runner):
-    """Reported as an option, not as an unknown command."""
+    """Reported as an option, not as an unknown command.
+
+    Guards RuntimeTyperGroup.resolve_command: click alone reports
+    "No such command '--output-pat'".
+    """
     result = cli_runner.invoke(
         cli,
         ["--output-pat", "x", "apply", "{}"],
@@ -1268,8 +1272,21 @@ def test_debug_flag_waits_for_debugger(dummy_tesseract_package):
         proc.wait()
 
 
+def test_command_help_is_the_commands_own(cli, cli_runner):
+    """Guards RuntimeTyperGroup.parse_args: click alone shows the group's help."""
+    result = cli_runner.invoke(
+        cli, ["apply", "--help"], env={"TERM": "dumb", "COLUMNS": "1000"}
+    )
+    assert result.exit_code == 0, result.stderr
+    assert "Usage: tesseract-runtime apply" in result.stdout
+
+
 def test_command_help_lists_global_options(cli, cli_runner):
-    """They may be given after the command, so its help shows them too."""
+    """They may be given after the command, so its help shows them too.
+
+    Guards RuntimeTyperGroup.get_command: click alone lists only the command's
+    own options.
+    """
     result = cli_runner.invoke(
         cli, ["apply", "--help"], env={"TERM": "dumb", "COLUMNS": "1000"}
     )
@@ -1279,6 +1296,7 @@ def test_command_help_lists_global_options(cli, cli_runner):
 
 
 def test_help_after_a_global_option_after_the_command(cli, cli_runner):
+    """Guards RuntimeTyperGroup.get_command: click alone fails with "No such option"."""
     result = cli_runner.invoke(
         cli,
         ["apply", "{}", "--output-path", "out", "--help"],

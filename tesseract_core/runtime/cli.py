@@ -85,8 +85,21 @@ def _enum_to_val(val: Any) -> Any:
 class RuntimeTyperGroup(typer.core.TyperGroup):
     """A Typer group that accepts its options after the command too.
 
+    The two context settings on `app` do the main work, with no custom class:
     `allow_interspersed_args` lets click take the group's options from anywhere,
     and `ignore_unknown_options` passes the rest on to the command in order.
+    Left to click alone, though, those settings get three cases wrong, which
+    the methods below put right:
+
+    - `apply --help` shows the group's help rather than `apply`'s, because the
+      group takes `--help` from anywhere too (`parse_args`).
+    - `apply --help` doesn't list the global options, although they may now
+      follow the command, and `apply --output-path out --help` fails with
+      "No such option" (`get_command`).
+    - `--bogus apply` reports "No such command '--bogus'", because the unknown
+      option is passed on as if it were the command (`resolve_command`).
+
+    Each case has a test in tests/runtime_tests/test_runtime_cli.py.
     """
 
     def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
