@@ -2,7 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.16.1] - 2026-11-20
+## [1.17.0] - 2026-12-10
+
+### Features
+
+- *(sdk)* Add schema_tree module to parse Tesseract OpenAPI schemas and map over payloads (#949)
+- *(runtime)* Support NamedTuples, dataclasses and TypedDicts in schemas (#957)
+- *(sdk)* Expose schema_tree's private fold as public schema_tree.fold (#958)
+- *(runtime)* Add tesseract-runtime apidoc command (#967)
+- *(runtime)* Accept global options after the command (#971)
+
+### Bug Fixes
+
+- *(runtime)* Divide finite differences by the step the dtype applied (#944)
+- *(cli)* Print a Tesseract's command help once (#972)
+- *(sdk)* Clean up an interrupted local serve and reach 0.0.0.0 on loopback (#973)
+- *(sdk)* Reach a container published on every interface at 127.0.0.1 (#974)
+- Require typer>=0.26.8 in the SDK, and print the "Did you mean" suggestion once (#970)
+- *(runtime)* Report invalid inputs on the CLI as plain lines, not as a usage error (#975)
+- *(runtime)* Give specific, consistent input validation errors across CLI, HTTP and SDK (#977)
+- *(runtime)* Divide finite_difference_jvp by the applied step along the tangent (#965)
+
+### Documentation
+
+- Ignore IOP DOI in linkcheck, since IOP blocks CI runners (#959)
+- Remove dead Harmonicut link from hackathon winners post (#964)
+
+## [1.16.1] - 2026-11-21
 
 ### Bug Fixes
 
