@@ -6,9 +6,11 @@ import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from copy import deepcopy
@@ -22,6 +24,7 @@ import requests
 import typer
 from moto.server import ThreadedMotoServer
 
+from tesseract_core.runtime import cli as runtime_cli
 from tesseract_core.runtime.cli import CONFIG_FIELDS, _add_user_commands_to_cli
 from tesseract_core.runtime.cli import app as cli_cmd
 from tesseract_core.runtime.file_interactions import output_to_bytes
@@ -1304,3 +1307,55 @@ def test_help_after_a_global_option_after_the_command(cli, cli_runner):
     )
     assert result.exit_code == 0, result.stderr
     assert "Usage: tesseract-runtime apply" in result.stdout
+
+
+def test_exit_when_parent_closes(monkeypatch):
+    """The watcher kills uvicorn's workers and exits once its pipe closes.
+
+    The SDK's orphan tests cover this end to end, but in a served Tesseract,
+    where coverage can't see it. Here it runs in-process, with the exit and the
+    workers faked.
+    """
+    exited = threading.Event()
+    exit_codes = []
+    killed = []
+
+    def fake_exit(code):
+        exit_codes.append(code)
+        exited.set()
+
+    class FakeWorker:
+        def kill(self):
+            killed.append(self)
+
+    workers = [FakeWorker(), FakeWorker()]
+    monkeypatch.setattr(runtime_cli.os, "_exit", fake_exit)
+    monkeypatch.setattr(runtime_cli.multiprocessing, "active_children", lambda: workers)
+
+    read_fd, write_fd = os.pipe()
+    try:
+        runtime_cli._exit_when_parent_closes(read_fd)
+
+        # The watched fd is now devnull rather than the pipe, so workers that
+        # reopen stdin don't queue up behind the watcher's read. Checked without
+        # reading, which would block on the pipe if this regressed.
+        assert stat.S_ISCHR(os.fstat(read_fd).st_mode)
+        assert os.read(read_fd, 1) == b""
+
+        # A stray byte is not the parent going away.
+        os.write(write_fd, b"x")
+        assert not exited.wait(0.2)
+    finally:
+        # Found while the pipe is still open, so the watcher can't have finished.
+        watchers = [t for t in threading.enumerate() if t.name == "parent-watch"]
+        os.close(write_fd)
+        os.close(read_fd)
+        # Wait for the watcher before the fakes are undone, however the test
+        # went, so it can't reach the real os._exit and take pytest with it.
+        for watcher in watchers:
+            watcher.join(timeout=10)
+
+    assert len(watchers) == 1
+    assert not watchers[0].is_alive()
+    assert exit_codes == [1]
+    assert killed == workers
