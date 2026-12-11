@@ -9,12 +9,12 @@ Built Tesseracts are Docker images named after the Tesseract. Standard Docker co
 ```bash
 # Invoke a Tesseract via `docker run`
 $ docker run vectoradd apply --help
-Usage: tesseract-runtime apply [OPTIONS] JSON_PAYLOAD
+Usage: tesseract-runtime apply [OPTIONS] {payload}
 
-  Apply the Tesseract to the input data.
+ Apply the Tesseract to the input data.
 
-  Multiplies a vector `a` by `s`, and sums the result to `b`.
-  ...
+ Multiplies a vector `a` by `s`, and sums the result to `b`.
+ ...
 ```
 
 ```bash
