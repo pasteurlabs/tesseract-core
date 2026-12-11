@@ -3,3 +3,6 @@ contact_links:
   - name: Talk to us
     url: https://si-tesseract.discourse.group/
     about: Support requests, inquiries, or general chatter related to Tesseracts.
+  - name: Report a security vulnerability
+    url: https://github.com/pasteurlabs/tesseract-core/blob/main/SECURITY.md
+    about: Found an exploitable vulnerability, or unsure whether it's safe to post publicly? Email oss@simulation.science instead of opening an issue.
