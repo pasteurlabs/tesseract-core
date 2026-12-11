@@ -15,7 +15,7 @@ Using `InputPath` and `OutputPath` you can
 include references to files or directories in the `InputSchema` and `OutputSchema` of a Tesseract.
 The schemas make sure that a path exists (either locally or in the Tesseract)
 and resolve paths correctly whether the Tesseract runs through
-`Tesseract.from_source`, `tesseract-runtime`, or `tesseract run`.
+`Tesseract.from_source`, `tesseract from-source`, or `tesseract run`.
 
 ```{literalinclude} ../../../../examples/file_io/tesseract_api.py
 :pyobject: InputSchema
@@ -52,10 +52,10 @@ with Tesseract.from_source(
 print(result)  # {'paths': ['sample_0.copy', 'sample_1.copy']}
 ```
 
-For the `tesseract-runtime` command, paths are relative to the local input/output paths:
+With `tesseract from-source`, paths are relative to the local input/output paths:
 
 ```bash
-TESSERACT_API_PATH=tesseract_api.py tesseract-runtime \
+tesseract from-source . \
     --input-path ./test_cases/testdata \
     --output-path ./output \
     apply '{"inputs": {"paths": ["sample_0.json", "sample_1.json"]}}'

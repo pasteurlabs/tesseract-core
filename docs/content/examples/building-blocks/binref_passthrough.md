@@ -52,7 +52,7 @@ Request `json+binref` output and the `.bin` files are written to the output
 path, where the client reads them back:
 
 ```bash
-TESSERACT_API_PATH=examples/binref_passthrough/tesseract_api.py tesseract-runtime \
+tesseract from-source examples/binref_passthrough \
     --output-path ./output \
     --output-format json+binref \
     apply '{"inputs": {"size": 16, "steps": 20}}'
