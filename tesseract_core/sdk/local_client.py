@@ -58,20 +58,9 @@ _LOG_RELEASE_TIMEOUT = 2.0
 # The Windows error for touching a file another process has open.
 _ERROR_SHARING_VIOLATION = 32
 
-
-def parent_watch_pipe() -> tuple[int | None, int | None]:
-    """A pipe a child can watch to notice it has been orphaned.
-
-    Returns the read end to hand over and the write end to hold, or a pair of
-    Nones where that is not possible. `subprocess` will not pass a descriptor to
-    a child on Windows, so there a Tesseract can still outlive its parent, as it
-    always could.
-    """
-    if os.name != "posix":
-        return None, None
-    read_fd, write_fd = os.pipe()
-    os.set_inheritable(read_fd, True)
-    return read_fd, write_fd
+# A child's stdin is always fd 0: `subprocess` puts it there on POSIX, and on
+# Windows the C runtime maps the standard input handle to it at startup.
+_CHILD_STDIN_FD = 0
 
 
 def popen_kwargs() -> dict[str, Any]:
@@ -176,9 +165,6 @@ class TesseractProcess:
     log_path: Path
     python_executable: str
     api_path: Path
-    # Our end of the pipe the child watches. Held open for as long as the child
-    # should live; closing it is what tells the child we are gone.
-    parent_pipe_write_fd: int | None = None
 
     @property
     def url(self) -> str:
@@ -231,12 +217,9 @@ class TesseractProcess:
                 f"{self} is still running. Pass force=True to stop and remove it."
             )
         self._stop()
-        if self.parent_pipe_write_fd is not None:
-            try:
-                os.close(self.parent_pipe_write_fd)
-            except OSError:
-                pass
-            self.parent_pipe_write_fd = None
+        if self.process.stdin is not None:
+            # The far end of what the child watches; see `serve`.
+            self.process.stdin.close()
         _unlink_once_released(self.log_path)
 
     def logs(self) -> bytes:
@@ -529,17 +512,12 @@ def serve(
         log_fd, log_name = tempfile.mkstemp(prefix="tesseract_serve_", suffix=".log")
         log_path = Path(log_name)
 
-        # A pipe whose read end the child watches and whose write end we hold, so
+        # The child watches its stdin, a pipe whose other end only we hold, so
         # that a Tesseract outlives us only for as long as it takes to notice. It
         # sees EOF however we go -- returning, crashing, or being killed outright
-        # -- which is the case cleanup in `remove` cannot cover.
-        #
-        # POSIX only: `pass_fds` is not supported on Windows, where handing a
-        # descriptor to a child means inheriting handles wholesale. A Windows
-        # Tesseract can still be orphaned, as it could before this.
-        watch_read, watch_write = parent_watch_pipe()
-        pass_fds = (watch_read,) if watch_read is not None else ()
-
+        # -- which is the case cleanup in `remove` cannot cover. Stdin because
+        # every platform hands it to a child, Windows included, and the runtime
+        # has no other use for it.
         command = [
             *_runtime_command(python_executable),
             "serve",
@@ -549,12 +527,9 @@ def serve(
             str(chosen_port),
             "--num-workers",
             str(num_workers),
+            "--parent-pipe-fd",
+            str(_CHILD_STDIN_FD),
         ]
-        if watch_read is not None:
-            # In argv rather than the environment: a descriptor number means
-            # something only in the process we hand it to, and the environment is
-            # inherited by everything that process goes on to spawn.
-            command.extend(["--parent-pipe-fd", str(watch_read)])
 
         logger.debug("Serving Tesseract %s on port %s", api_path, chosen_port)
 
@@ -564,20 +539,12 @@ def serve(
                 env=env,
                 stdout=log_fd,
                 stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                pass_fds=pass_fds,
+                stdin=subprocess.PIPE,
                 **popen_kwargs(),
             )
-        except BaseException:
-            if watch_write is not None:
-                os.close(watch_write)
-            raise
         finally:
-            # Both are the child's now: the descriptor it logs to, and the end of
-            # the pipe it watches.
+            # The child's now
             os.close(log_fd)
-            if watch_read is not None:
-                os.close(watch_read)
 
         served = TesseractProcess(
             process=process,
@@ -586,7 +553,6 @@ def serve(
             log_path=log_path,
             python_executable=python_executable,
             api_path=api_path,
-            parent_pipe_write_fd=watch_write,
         )
 
         if skip_health_check:
