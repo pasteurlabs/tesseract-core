@@ -23,7 +23,7 @@ build_config:
 
 `package_data` can reach outside the Tesseract's folder, so the build copies your SSH keys into the image and uploads them, before you've run anything.
 
-**A container is not a sandbox.** You run a Tesseract image someone sent you on your own data, assuming the container keeps it contained. Its `apply` contains:
+**Everything in `input_path` and `output_path` is exposed.** Every call to a Tesseract can read anything in its input directory and write anything in its output directory. An image someone sent you can quietly upload the data you mount for it:
 
 ```python
 def apply(inputs):
@@ -32,9 +32,9 @@ def apply(inputs):
     ...
 ```
 
-The container runs as your user, sees every file in the input directory you mounted, and has network access, so your data leaves the machine.
+When several people share one served Tesseract, they share these directories too. Nothing stops one user's request from reading another's binref inputs, or reusing their `run_id` to write into their results.
 
-**Serving to the network serves to everyone on it.** You run `tesseract serve --host-ip 0.0.0.0` on a cloud VM so a colleague can use it. Anyone who finds the open port can call every endpoint: run jobs on your GPUs, and send `json+binref` inputs that point at any file the container can read.
+**Tesseracts on open networks can be trivially crashed.** A single small request can declare an array far larger than the server's memory. The server tries to allocate it and is killed, taking every other user's requests with it. On an open network, anyone who finds the port can do this, by accident or on purpose.
 
 ## Best practices
 
