@@ -11,7 +11,7 @@ In general, Tesseract assumes that everyone who has access to one isn't actively
 
 ## Examples
 
-**Building reads your files.** You build a third party Tesseract with a `tesseract_config.yaml` that contains:
+**`tesseract build` can expose secrets.** You build a third party Tesseract with a `tesseract_config.yaml` that contains:
 
 ```yaml
 build_config:
