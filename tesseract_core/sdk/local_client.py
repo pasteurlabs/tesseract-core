@@ -361,10 +361,23 @@ def exec_runtime(
     one-off commands and foreground servers, so it does not pick ports, wait for
     health, or keep track of the process.
 
-    On POSIX the process is replaced (``exec``), so its PID, signals and exit
-    code are the runtime's own. Windows cannot do that, so there the runtime is
-    a child whose exit code becomes ours; a Ctrl+C in the console reaches the
-    child directly, and we wait for it to act on it.
+    On POSIX the process is replaced (``exec``), so the runtime is the process
+    the caller started, with nothing in between. In practice:
+
+    - Signals reach the runtime itself. Ctrl+C, ``kill $PID``, or a job
+      scheduler stopping the job stops the server cleanly. A wrapper process
+      would have to forward each signal, and if it were killed outright (by
+      ``kill -9`` or the OOM killer), the server would live on, holding its
+      port, as an orphan.
+    - The terminal is the runtime's. Output goes straight to it, and
+      ``breakpoint()`` in ``tesseract_api.py`` drops into pdb.
+    - The exit code is the runtime's, so scripts can rely on it.
+    - No second Python process, with the SDK loaded, sits in memory for as long
+      as a server runs.
+
+    Windows cannot replace a process, so there the runtime is a child whose exit
+    code becomes ours. A Ctrl+C in the console reaches the child directly, and we
+    wait for it to act on it. If we are killed outright, the child can outlive us.
     """
     api_path = Path(api_path).resolve()
     python_executable = str(python_executable)

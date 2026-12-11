@@ -5,7 +5,7 @@ This page covers strategies for interactive development and debugging of Tessera
 ## Running a Tesseract in your current environment
 
 `Tesseract.from_source` and containers run a Tesseract in a separate process.
-To step through it with a debugger, it is usually simpler to import it into your current Python process, which needs the Tesseract's dependencies installed there, or to run one-off commands in the foreground with `tesseract from-source`.
+To step through it with a debugger, it is usually simpler to import it into your current Python process, which needs the Tesseract's dependencies installed there.
 To attach a debugger to a separate process instead, see [Debug mode](#debug-mode).
 
 ### Importing into the current process
@@ -26,16 +26,6 @@ This approach is particularly useful for:
 - Running unit tests against your Tesseract
 - Debugging with Python debuggers like `pdb` or IDE debuggers
 
-### Using `tesseract from-source`
-
-`tesseract from-source` calls the same endpoints from the command line, as a single command in the foreground. `tesseract from-source PATH CMD` runs `tesseract-runtime CMD` in the environment `Tesseract.from_source` uses, building it first if needed:
-
-```bash
-$ tesseract from-source /path/to/your/tesseract apply '{"inputs": {"name": "Tessie"}}'
-```
-
-The runtime's global options below (such as `--profiling`) go after PATH and before the command, as with `tesseract-runtime`: `tesseract from-source /path/to/your/tesseract --profiling apply ...`.
-
 (debug-mode)=
 
 ## Debug mode
@@ -51,13 +41,13 @@ A Tesseract served in debug mode differs from a regular one in three ways:
 Without debug mode, a failing request returns a generic HTTP 500 error, so that tracebacks
 and other server internals stay hidden from clients. The traceback still goes to the server log.
 Read it with `docker logs <container ID>` for containers, or with `Tesseract.server_logs()`
-for Tesseracts started through the Python SDK. `tesseract-runtime serve` prints it to the terminal.
+for Tesseracts started through the Python SDK. `tesseract from-source /path/to/tesseract serve` prints it to the terminal.
 
 To get tracebacks in the response instead, enable debug mode. How depends on how the
 Tesseract is served:
 
 - **Containers**: `tesseract serve --debug`.
-- **Without containers**: `TESSERACT_DEBUG=1 tesseract-runtime serve`.
+- **Without containers**: `tesseract from-source /path/to/tesseract serve --debug`.
 - **Python SDK**: `Tesseract.from_image()` and `Tesseract.from_source()` serve in debug mode by default.
 - **Remote servers** (`Tesseract.from_url()`): whoever runs the server has to enable debug mode there.
 
@@ -127,12 +117,11 @@ The host port to connect to is printed in the CLI when the command starts. Use t
 launch config as above (filling in the printed port number) to attach; execution resumes
 automatically once the debugger is connected.
 
-To do the same with a one-shot `tesseract-runtime` command in your current environment, set
-`TESSERACT_DEBUG=1`. The debugger listens on `127.0.0.1:5678` by default (change the port with
-`TESSERACT_DEBUGPY_PORT`):
+To do the same without containers, pass `--debug` to `tesseract from-source`. The debugger
+listens on `127.0.0.1:5678` by default (change the port with `--debugpy-port`):
 
 ```bash
-$ TESSERACT_DEBUG=1 tesseract-runtime apply '{"inputs": {"a": 1.0, "b": 2.0}}'
+$ tesseract from-source /path/to/tesseract apply '{"inputs": {"a": 1.0, "b": 2.0}}' --debug
 ```
 
 (profiling)=
@@ -158,10 +147,10 @@ with Tesseract.from_source(
     tess.apply(inputs)
 ```
 
-**Via `tesseract-runtime`:**
+**Via `tesseract from-source`:**
 
 ```bash
-$ tesseract-runtime --profiling apply '{"inputs": {...}}'
+$ tesseract from-source /path/to/tesseract apply '{"inputs": {...}}' --profiling
 ```
 
 Setting `TESSERACT_PROFILING=1` in the environment has the same effect.
@@ -220,10 +209,10 @@ with Tesseract.from_source(
     tess.apply(inputs)
 ```
 
-**Via `tesseract-runtime`:**
+**Via `tesseract from-source`:**
 
 ```bash
-$ tesseract-runtime --tracing apply '{"inputs": {...}}'
+$ tesseract from-source /path/to/tesseract apply '{"inputs": {...}}' --tracing
 ```
 
 Setting `TESSERACT_TRACING=1` in the environment has the same effect.
@@ -260,7 +249,7 @@ with Tesseract.from_source(
 The command-line flags combine the same way:
 
 ```bash
-$ tesseract-runtime --profiling --tracing apply '{"inputs": {...}}'
+$ tesseract from-source /path/to/tesseract apply '{"inputs": {...}}' --profiling --tracing
 $ tesseract run myimage apply '{"inputs": {...}}' --profiling --tracing
 ```
 
@@ -296,7 +285,7 @@ $ tesseract build --config-override build_config.target_platform=linux/arm64
 
 ### Common issues
 
-1. **Import errors**: If your Tesseract fails to load, check that all dependencies are installed and importable. Use `tesseract-runtime check` to validate your `tesseract_api.py`.
+1. **Import errors**: If your Tesseract fails to load, check that all dependencies are installed and importable. Use `tesseract from-source /path/to/tesseract check` to validate your `tesseract_api.py`.
 
 2. **Schema validation errors**: Use tracing to see the exact input being passed and compare it against your schema definition.
 
@@ -386,7 +375,7 @@ This is useful for diagnosing out-of-memory errors or CPU throttling issues.
 
 ### Using Python debuggers
 
-When the Tesseract runs in your current environment via `tesseract-runtime` or `Tesseract.from_tesseract_api()`, you can use standard Python debugging tools:
+When the Tesseract runs in the foreground of your terminal via `tesseract from-source`, or in your current Python process via `Tesseract.from_tesseract_api()`, you can use standard Python debugging tools:
 
 ```python
 import pdb

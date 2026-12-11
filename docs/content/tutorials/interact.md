@@ -50,11 +50,8 @@ For small payloads, you can also pass JSON inline:
 $ tesseract from-source examples/vectoradd apply '{"inputs": {"a": ..., "b": ...}}'
 ```
 
-`tesseract from-source PATH CMD ...` is shorthand for `tesseract-runtime CMD ...`,
-the command that runs inside every Tesseract, run in that environment. See its
-[CLI reference](../reference/tesseract-runtime-cli.md) for the available
-commands and options (global options such as `--output-format` go after PATH
-and before the command), or `tesseract from-source examples/vectoradd apply --help` for this
+Run `tesseract from-source examples/vectoradd --help` to list the available
+commands, or `tesseract from-source examples/vectoradd apply --help` for this
 Tesseract's inputs.
 
 :::
