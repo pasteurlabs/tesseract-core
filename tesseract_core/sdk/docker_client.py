@@ -602,8 +602,13 @@ class Container:
 
     @property
     def url(self) -> str:
-        """Base URL the container is serving on."""
-        return f"http://{self.host_ip}:{self.host_port}"
+        """Base URL the container is serving on.
+
+        A port published on every interface (0.0.0.0, or an empty HostIp) is
+        reached on loopback, as for a local serve; host_ip keeps the bind address.
+        """
+        host = "127.0.0.1" if self.host_ip in ("0.0.0.0", "") else self.host_ip
+        return f"http://{host}:{self.host_port}"
 
     def __str__(self) -> str:
         """Name this container in a message meant for a person.

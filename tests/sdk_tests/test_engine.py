@@ -1593,6 +1593,24 @@ def test_container_url_from_its_published_port():
     assert container.url == "http://127.0.0.1:50001"
 
 
+@pytest.mark.parametrize("host_ip", ["0.0.0.0", ""])
+def test_container_on_every_interface_is_reached_on_loopback(host_ip):
+    container = Container(
+        id="abc123",
+        short_id="abc123",
+        name="vectoradd",
+        attrs={
+            "Config": {"Cmd": ["serve", "--port", "8000", "--host", "0.0.0.0"]},
+            "HostConfig": {"NetworkMode": "bridge"},
+            "NetworkSettings": {
+                "Ports": {"8000/tcp": [{"HostIp": host_ip, "HostPort": "50001"}]}
+            },
+        },
+    )
+    assert container.url == "http://127.0.0.1:50001"
+    assert container.host_ip == host_ip
+
+
 def _stopped_container(logs=b"", state=None, **overrides):
     """A Container wired up to answer without a daemon behind it.
 

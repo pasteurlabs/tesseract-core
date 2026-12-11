@@ -9,7 +9,7 @@ requires-python = ">=3.10,<4"
 dependencies = [
     "jinja2",
     "rich",
-    "typer>=0.16",
+    "typer>=0.26.8",
     "pyyaml",
     "pydantic",
     "numpy",
@@ -41,7 +41,7 @@ tesseract-runtime = "tesseract_core.runtime.cli:main"
 # do not edit manually. To add constraints, use other operators (e.g. <, >=, ~=, ==) as needed.
 runtime = [
     "pydantic<=2.14.4,>=2.10",
-    "fastapi<=0.165.0,>=0.115",
+    "fastapi<=0.165.2,>=0.115",
     "requests<=2.34.2,>=2.32.4",
     "uvicorn<=0.55.0,>=0.34",
     "typer<=0.29.3,>=0.26.8",  # sphinxcontrib-typer needs >=0.26.8

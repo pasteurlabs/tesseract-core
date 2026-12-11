@@ -21,6 +21,7 @@ def test_suggestion_on_misspelled_command(cli_runner):
     assert result.exit_code == 2, result.stdout
     assert "No such command 'innit'." in result.stderr
     assert "Did you mean 'init'?" in result.stderr
+    assert result.stderr.count("Did you mean") == 1, result.stderr
 
     result = cli_runner.invoke(cli, ["wellbloodygreatinnit"], catch_exceptions=False)
     assert result.exit_code == 2, result.stdout
@@ -131,6 +132,46 @@ def test_run_test_spec_with_null_cli_config(
     assert mocked_run.call_args.kwargs["user"] == user
     assert mocked_run.call_args.kwargs["volumes"] == []
     assert mocked_run.call_args.kwargs["input_path"] is None
+
+
+def test_run_help_is_printed_once(cli_runner, mocked_docker, mocker):
+    help_text = "Usage: tesseract-runtime apply [OPTIONS] JSON_PAYLOAD\n"
+
+    def fake_run(**kwargs):
+        # Like the real container run: stderr is streamed live and also returned.
+        stream = kwargs["stream_stderr"]
+        if callable(stream):
+            stream(help_text)
+        return b"", help_text.encode()
+
+    mocker.patch.object(mocked_docker.containers, "run", side_effect=fake_run)
+
+    result = cli_runner.invoke(
+        cli, ["run", "some-image", "apply", "--help"], catch_exceptions=False
+    )
+
+    assert result.exit_code == 0, result.stderr
+    # Shown once, cleaned up, and not also streamed as tesseract-runtime's own help.
+    assert result.stderr.count("Usage:") == 1, result.stderr
+    assert "Usage: tesseract run some-image apply" in result.stderr
+
+
+def test_run_help_failure_is_reported(cli_runner, mocked_docker, mocker):
+    from tesseract_core.sdk.docker_client import ContainerError
+
+    # Help is not streamed, so a failing container's stderr must still be shown.
+    mocker.patch.object(
+        mocked_docker.containers,
+        "run",
+        side_effect=ContainerError(
+            None, 1, "apply --help", "some-image", b"broken on import"
+        ),
+    )
+
+    result = cli_runner.invoke(cli, ["run", "some-image", "apply", "--help"])
+
+    assert result.exit_code == 1
+    assert "broken on import" in result.stderr
 
 
 def test_bad_docker_executable_env_var():
