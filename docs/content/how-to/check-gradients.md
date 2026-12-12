@@ -13,13 +13,10 @@ A wrong gradient usually doesn't raise an error. Instead, the optimizer converge
 
 ## Check a `tesseract_api.py`
 
-Install the runtime into an environment that also has your Tesseract's dependencies, point `TESSERACT_API_PATH` at the file, and pass the inputs at which to check the gradients:
+Run `check-gradients` through `tesseract from-source`, which runs it in the Tesseract's own environment (built on first use, as with `Tesseract.from_source`), and pass the inputs at which to check the gradients:
 
 ```bash
-$ pip install "tesseract-core[runtime]"
-$ pip install -r tesseract_requirements.txt
-$ export TESSERACT_API_PATH=/path/to/tesseract_api.py
-$ tesseract-runtime check-gradients '{"inputs": {"x": [1.0, 2.0, 3.0]}}'
+$ tesseract from-source /path/to/tesseract check-gradients '{"inputs": {"x": [1.0, 2.0, 3.0]}}'
 ✅ Gradient check for vector_jacobian_product passed ✅ (0 failures / 1000 checks)
 ```
 
@@ -100,7 +97,7 @@ A step only a few times larger than the input's precision runs, but rounding in 
 Inputs whose magnitudes differ by orders of magnitude need their own steps. `--eps-for` sets one per input path and can be repeated, with every other input falling back to `--eps`:
 
 ```bash
-$ tesseract-runtime check-gradients @inputs.json --eps 1e-4 --eps-for pressure=1e2 --eps-for viscosity=1e-8
+$ tesseract from-source /path/to/tesseract check-gradients @inputs.json --eps 1e-4 --eps-for pressure=1e2 --eps-for viscosity=1e-8
 ```
 
 A useful habit is to rerun a failing check with the step ten times larger and ten times smaller. If the finite differences change noticeably, the step is the problem. If they stay put and still disagree with the endpoint, the gradient is.

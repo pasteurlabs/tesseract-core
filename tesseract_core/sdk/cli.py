@@ -677,8 +677,8 @@ def serve(
     On success, prints a JSON object with the container name, which
     `tesseract teardown` needs, and the port.
 
-    To serve a Tesseract without building an image, run `tesseract-runtime serve`
-    from its source directory instead.
+    To serve a Tesseract without building an image, use
+    `tesseract from-source <path> serve` instead.
     """
     # Typer passes an empty list for an absent option; None defers to the
     # runtime config.
@@ -1202,8 +1202,8 @@ def run_container(
     This command starts a container from the given image, executes the command
     in it, and removes the container afterwards.
 
-    To execute a command without building an image, run `tesseract-runtime <cmd>`
-    from the Tesseract's source directory instead.
+    To execute a command without building an image, use
+    `tesseract from-source <path> <cmd>` instead.
     """
     cmd: str | None = _enum_to_val(cmd)
     output_format: str | None = _enum_to_val(output_format)
@@ -1347,6 +1347,152 @@ def run_container(
 
     # Logs have already been streamed to stderr, just output stdout (the result)
     typer.echo(result_out, nl=False)
+
+
+SourcePathArgument = Annotated[
+    Path,
+    typer.Argument(
+        help=(
+            "The Tesseract's source directory, or the path to its "
+            "`tesseract_api.py`. The directory must also contain "
+            "`tesseract_config.yaml`."
+        ),
+        metavar="PATH",
+        show_default=False,
+    ),
+]
+
+NoSyncOption = Annotated[
+    bool,
+    typer.Option(
+        "--no-sync",
+        help=(
+            "Use the Tesseract's environment as it is, without building or "
+            "updating it. Fails if there is none."
+        ),
+    ),
+]
+
+
+def _build_venv(path: Path, *, sync: bool = True, clear: bool = False) -> Path:
+    """Build or reuse a Tesseract's environment, reporting failures as user errors."""
+    try:
+        return engine.build_venv(path, sync=sync, clear=clear)
+    except RuntimeError as e:
+        # Missing installers and failed installs; their messages say what to do.
+        raise UserError(str(e)) from e
+
+
+@app.command("build-venv")
+def build_venv(
+    src: SourcePathArgument,
+    check: Annotated[
+        bool,
+        typer.Option(
+            "--check",
+            help=(
+                "Only check whether the environment exists and is up to date, "
+                "exiting with a non-zero code if not. Builds nothing."
+            ),
+        ),
+    ] = False,
+    clear: Annotated[
+        bool,
+        typer.Option(
+            "--clear",
+            help="Rebuild the environment from scratch, even if it is up to date.",
+        ),
+    ] = False,
+) -> None:
+    """Build a Tesseract's Python environment on this host, without Docker.
+
+    This is the environment `tesseract from-source` and `Tesseract.from_source`
+    run the Tesseract in: its requirements plus the Tesseract runtime, built from
+    `tesseract_config.yaml` into `.tesseract-venv` next to `tesseract_api.py`.
+    An environment that is up to date is left as it is, and one that is out of
+    date (because the requirements, build settings or Tesseract runtime changed)
+    is rebuilt.
+
+    Prints the path to the environment's Python interpreter.
+    """
+    if check and clear:
+        raise typer.BadParameter("--check and --clear cannot be used together.")
+
+    if check:
+        from .venv_provision import managed_env_status
+
+        dest, up_to_date = managed_env_status(engine.resolve_api_path(src))
+        if not up_to_date:
+            raise UserError(
+                f"The environment at {dest} is missing or out of date. "
+                f"Build it with `tesseract build-venv {src}`."
+            )
+        typer.echo(engine.build_venv(src, sync=False))
+        return
+
+    typer.echo(_build_venv(src, clear=clear))
+
+
+@app.command(
+    "from-source",
+    # Everything after PATH is the runtime's, options and --help included.
+    context_settings={"allow_interspersed_args": False},
+    help=(
+        "Run a Tesseract from its source, without Docker.\n\n"
+        "`tesseract from-source PATH ARGS...` is shorthand for "
+        "`tesseract-runtime ARGS...` run in the Tesseract's own environment, "
+        "with `TESSERACT_API_PATH` pointing at PATH: its source directory, or "
+        "its `tesseract_api.py`. The environment (the Tesseract's requirements "
+        "plus the Tesseract runtime) is built the first time it is needed and "
+        "whenever its requirements change; see `tesseract build-venv`.\n\n"
+        "Run `tesseract from-source PATH --help` for the commands this "
+        "Tesseract has, and `tesseract from-source PATH CMD --help` for what "
+        "one takes.\n\n"
+        "Unlike a container, the Tesseract is not isolated: it shares this "
+        "host's filesystem, network and user."
+    ),
+    epilog=(
+        "Examples:\n\n"
+        "  tesseract from-source examples/vectoradd apply @inputs.json\n\n"
+        "  tesseract from-source examples/vectoradd --output-format json+base64 apply @inputs.json\n\n"
+        "  tesseract from-source examples/vectoradd serve --port 8080\n\n"
+        "  tesseract from-source examples/vectoradd apply --help"
+    ),
+)
+def from_source(
+    path: Annotated[
+        str,
+        typer.Argument(
+            help="The Tesseract's source directory, or its `tesseract_api.py`.",
+            metavar="PATH",
+            show_default=False,
+        ),
+    ],
+    args: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Passed on to `tesseract-runtime` as they are.",
+            metavar="ARGS",
+            show_default=False,
+        ),
+    ] = None,
+    no_sync: NoSyncOption = False,
+) -> None:
+    """Run `tesseract-runtime ARGS...` in the Tesseract's own environment."""
+    from .local_client import exec_runtime
+
+    api_path = engine.resolve_api_path(path)
+    python_executable = _build_venv(api_path, sync=not no_sync)
+    exec_runtime(api_path, args or [], python_executable)
+
+
+# List `build-venv` next to `build` in --help, rather than in definition order.
+_build_venv_command = next(c for c in app.registered_commands if c.name == "build-venv")
+app.registered_commands.remove(_build_venv_command)
+app.registered_commands.insert(
+    next(i for i, c in enumerate(app.registered_commands) if c.name == "build") + 1,
+    _build_venv_command,
+)
 
 
 def entrypoint() -> NoReturn:

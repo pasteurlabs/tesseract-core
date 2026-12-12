@@ -38,12 +38,10 @@ Download the {download}`Tesseract examples </downloads/examples.zip>` and unpack
 :::{tab-item} CLI
 :sync: cli
 
-The `tesseract-runtime` CLI runs a Tesseract in your current environment, so the runtime and the Tesseract's requirements have to be installed there:
+`tesseract from-source` does the same from the command line, building and reusing the same environment:
 
 ```bash
-$ pip install "tesseract-core[runtime]"
-$ export TESSERACT_API_PATH=examples/helloworld/tesseract_api.py
-$ tesseract-runtime apply '{"inputs": {"name": "Osborne"}}'
+$ tesseract from-source examples/helloworld apply '{"inputs": {"name": "Osborne"}}'
 {"greeting":"Hello Osborne!"}
 ```
 
@@ -51,11 +49,10 @@ $ tesseract-runtime apply '{"inputs": {"name": "Osborne"}}'
 :::{tab-item} REST API
 :sync: http
 
-With the runtime installed as in the CLI tab, serve the Tesseract and send it requests:
+Serve the Tesseract from its source, building its environment if needed, and send it requests:
 
 ```bash
-$ export TESSERACT_API_PATH=examples/helloworld/tesseract_api.py
-$ tesseract-runtime serve --port 8080 &
+$ tesseract from-source examples/helloworld serve --port 8080 &
 $ curl -d '{"inputs": {"name": "Osborne"}}' \
        -H "Content-Type: application/json" \
        http://127.0.0.1:8080/apply

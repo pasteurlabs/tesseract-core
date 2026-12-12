@@ -13,11 +13,10 @@ with Tesseract.from_source(
     tess.apply({"paths": ["sample_2.json", "sample_3.json"]})
 ```
 
-`tesseract-runtime` takes the same settings as `--input-path` and `--output-path`:
+`tesseract from-source` takes the same settings as `--input-path` and `--output-path`:
 
 ```bash
-$ export TESSERACT_API_PATH=file_io/tesseract_api.py
-$ tesseract-runtime --input-path ./testdata --output-path ./output \
+$ tesseract from-source file_io --input-path ./testdata --output-path ./output \
     apply '{"inputs": {"paths": ["sample_2.json", "sample_3.json"]}}'
 ```
 
@@ -54,7 +53,7 @@ Tesseracts can log metrics and artifacts (e.g., iteration numbers, VTK files) as
 
 By default, metrics, parameters, and artifacts are logged to a `logs` directory in the Tesseract's output path. (When running in a container, this directory lives inside the container.)
 
-To log to an [MLflow](https://mlflow.org/) server instead, set `TESSERACT_MLFLOW_TRACKING_URI` to the server's URL. `Tesseract.from_source` and `tesseract-runtime` read it from the environment you start them from, and `Tesseract.from_source` also accepts it as runtime configuration:
+To log to an [MLflow](https://mlflow.org/) server instead, set `TESSERACT_MLFLOW_TRACKING_URI` to the server's URL. `Tesseract.from_source` and `tesseract from-source` read it from the environment you start them from, and `Tesseract.from_source` also accepts it as runtime configuration:
 
 ```python
 from tesseract_core import Tesseract
@@ -106,7 +105,7 @@ tesseract serve --network=tesseract-mlflow-server --env=TESSERACT_MLFLOW_TRACKIN
 
 ## Passing environment variables
 
-A Tesseract served with `Tesseract.from_source` inherits the environment of the Python process that starts it, plus the top-level `env` from its `tesseract_config.yaml` (see {ref}`setting-environment-variables`). `tesseract-runtime` inherits the environment of the shell that runs it, and does not read `tesseract_config.yaml`.
+A Tesseract served with `Tesseract.from_source` inherits the environment of the Python process that starts it, plus the top-level `env` from its `tesseract_config.yaml` (see {ref}`setting-environment-variables`). `tesseract from-source` does the same, starting from the environment of the shell that runs it.
 
 A container does not inherit your environment. Pass variables to it with `--env`, which works with both `serve` and `run`, or with `environment` in `Tesseract.from_image`:
 
@@ -117,7 +116,7 @@ $ tesseract run --env=MY_ENV_VARIABLE="some value" helloworld apply '{"inputs": 
 
 ## Parallelism and worker processes
 
-By default, a served Tesseract runs a single worker process. To handle concurrent requests, increase the worker count with `--num-workers` (for `tesseract-runtime serve` and `tesseract serve`) or the `num_workers` parameter of `Tesseract.from_image`. `Tesseract.from_source` always serves a single worker. Multiple workers are not available for `tesseract run` and one-shot `tesseract-runtime` commands, which process a single request and exit.
+By default, a served Tesseract runs a single worker process. To handle concurrent requests, increase the worker count with `--num-workers` (for `tesseract from-source ... serve` and `tesseract serve`) or the `num_workers` parameter of `Tesseract.from_image`. `Tesseract.from_source` always serves a single worker. Multiple workers are not available for `tesseract run` and one-shot `tesseract from-source` commands, which process a single request and exit.
 
 Each worker runs as a separate process, so they are not affected by the GIL but do not share in-process state.
 
@@ -140,11 +139,10 @@ Stick with a single worker when:
 
 ### Serving with multiple workers
 
-Start the Tesseract with `tesseract-runtime serve`, and connect to it with `Tesseract.from_url`:
+Start the Tesseract with `tesseract from-source ... serve`, and connect to it with `Tesseract.from_url`:
 
 ```bash
-$ export TESSERACT_API_PATH=/path/to/tesseract_api.py
-$ tesseract-runtime serve --num-workers 4 --port 8000
+$ tesseract from-source /path/to/tesseract serve --num-workers 4 --port 8000
 ```
 
 ```python
@@ -182,7 +180,7 @@ Monitor memory usage and adjust. More workers isn't always better — context sw
 
 ## Using GPUs
 
-`Tesseract.from_source` and `tesseract-runtime` run as ordinary processes on your machine, so they see the same GPUs as the process that starts them. To restrict which GPUs a Tesseract uses, set `CUDA_VISIBLE_DEVICES` in that environment (see {ref}`passing-environment-variables`).
+`Tesseract.from_source` and `tesseract from-source` run as ordinary processes on your machine, so they see the same GPUs as the process that starts them. To restrict which GPUs a Tesseract uses, set `CUDA_VISIBLE_DEVICES` in that environment (see {ref}`passing-environment-variables`).
 
 A container sees no GPUs unless you pass them in. Use the `--gpus` argument of `tesseract run` and `tesseract serve`, or `gpus` in `Tesseract.from_image`, to make NVIDIA GPUs available to it.
 
@@ -248,4 +246,4 @@ Common HPC use cases for Tesseracts include:
 - Running an optimization workflow on a dedicated compute node
 - Distributing parameter scans across many cores
 
-This works without a container engine, using `tesseract-runtime serve` directly (see {ref}`running-without-containers`). See our [HPC tutorial](https://si-tesseract.discourse.group/t/deploying-and-interacting-with-tesseracts-on-hpc-clusters-using-tesseract-runtime-serve/104) for a SLURM-based walkthrough covering both batch and interactive use.
+This works without a container engine, using `tesseract from-source ... serve` (see {ref}`running-without-containers`). See our [HPC tutorial](https://si-tesseract.discourse.group/t/deploying-and-interacting-with-tesseracts-on-hpc-clusters-using-tesseract-runtime-serve/104) for a SLURM-based walkthrough covering both batch and interactive use.

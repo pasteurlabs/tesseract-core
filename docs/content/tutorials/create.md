@@ -142,10 +142,10 @@ From Python, pass the test case to the `test` method, which raises an `Assertion
 ...     helloworld.test(test_case)
 ```
 
-From the command line, use `tesseract-runtime test` and pass the file with the `@` prefix. The environment that `from_source` created includes `tesseract-runtime`, which loads `tesseract_api.py` from the current directory unless `TESSERACT_API_PATH` says otherwise:
+From the command line, use `tesseract from-source /path/to/tesseract test` and pass the file with the `@` prefix. It runs in the same environment that `from_source` created:
 
 ```bash
-$ .tesseract-venv/bin/tesseract-runtime test @test_cases/test_apply.json
+$ tesseract from-source . test @test_cases/test_apply.json
 {"status":"passed","message":"","endpoint":"apply"}
 ```
 
@@ -159,7 +159,7 @@ A spec has a few more knobs:
 To run tests without starting a separate process, for example from pytest, `Tesseract.from_tesseract_api("tesseract_api.py")` imports the Tesseract into the current Python process and has the same `test` method. The Tesseract's requirements must then be installed in that process's environment.
 
 ```{note}
-Over HTTP, the `test` endpoint is only exposed when a Tesseract is [served in debug mode](../how-to/debugging.md). `Tesseract.from_source` and `Tesseract.from_tesseract_api` enable debug mode, and the `tesseract-runtime test` and `tesseract run ... test` commands always have the endpoint. A plain `tesseract-runtime serve` or `tesseract serve` does not expose it.
+Over HTTP, the `test` endpoint is only exposed when a Tesseract is [served in debug mode](../how-to/debugging.md). `Tesseract.from_source` and `Tesseract.from_tesseract_api` enable debug mode, and the `tesseract from-source ... test` and `tesseract run ... test` commands always have the endpoint. A plain `tesseract from-source ... serve` or `tesseract serve` does not expose it.
 ```
 
 Keeping a `test_cases/` directory next to each Tesseract and running every spec in CI is the pattern the [`cookiecutter-tesseract`](#building-a-multi-tesseract-project) template sets up for you.

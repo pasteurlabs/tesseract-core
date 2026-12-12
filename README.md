@@ -127,8 +127,7 @@ with Tesseract.from_source("tesseract_api.py") as solver:
 [Tesseract-Torch](https://github.com/pasteurlabs/tesseract-torch) does the same for `torch.autograd`. Before an optimizer relies on the hand-written VJP, check it against finite differences:
 
 ```bash
-$ pip install "tesseract-core[runtime]"
-$ TESSERACT_API_PATH=tesseract_api.py tesseract-runtime check-gradients '{"inputs": {"x": [1.0, 2.0, 3.0]}}'
+$ tesseract from-source . check-gradients '{"inputs": {"x": [1.0, 2.0, 3.0]}}'
 ✅ Gradient check for vector_jacobian_product passed ✅ (0 failures / 1000 checks)
 ```
 

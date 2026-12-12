@@ -75,13 +75,7 @@ Serialization and transfer overhead by encoding format and array size.
 
 ## Usage
 
-The default format is `json`. To use a different encoding, set the format flag. The CLI examples below call `tesseract-runtime` with `TESSERACT_API_PATH` pointing at the Tesseract:
-
-```bash
-$ export TESSERACT_API_PATH=examples/vectoradd/tesseract_api.py
-```
-
-`tesseract run <image-name>` accepts the same options for a Tesseract packaged as a container image (`-f` is short for `--output-format`, `-o` for `--output-path`).
+The default format is `json`. To use a different encoding, set the format flag. The CLI examples below run the `examples/vectoradd` Tesseract with `tesseract from-source`. `tesseract run <image-name>` accepts the same options for a Tesseract packaged as a container image (`-f` is short for `--output-format`, `-o` for `--output-path`).
 
 ### base64
 
@@ -90,7 +84,7 @@ $ export TESSERACT_API_PATH=examples/vectoradd/tesseract_api.py
 :sync: cli
 
 ```bash
-$ tesseract-runtime --output-format json+base64 apply @examples/vectoradd/example_inputs_b64.json
+$ tesseract from-source examples/vectoradd --output-format json+base64 apply @examples/vectoradd/example_inputs_b64.json
 {"result":{"object_type":"array","shape":[3],"dtype":"float64","data":{"buffer":"AAAAAAAALEAAAAAAAAA2QAAAAAAAAD5A","encoding":"base64"}}}
 ```
 
@@ -114,14 +108,14 @@ $ curl \
 
 The `json+binref` format stores array data in separate `.bin` files and puts only references in the JSON. This enables lazy loading via [LazySequence](#tesseract_core.runtime.experimental.LazySequence). See the [`Array` docstring](#tesseract_core.runtime.Array) for more details.
 
-The `.bin` files are written to the output path set with `--output-path`, and the references in the JSON are relative to it. `tesseract-runtime` uses the current working directory if no output path is set. For a containerized Tesseract, `tesseract run` and `tesseract serve` reject `json+binref` unless `--output-path` is set, since the `.bin` files would otherwise be written inside the container and lost on teardown.
+The `.bin` files are written to the output path set with `--output-path`, and the references in the JSON are relative to it. `tesseract from-source` uses the current working directory if no output path is set. For a containerized Tesseract, `tesseract run` and `tesseract serve` reject `json+binref` unless `--output-path` is set, since the `.bin` files would otherwise be written inside the container and lost on teardown.
 
 ::::{tab-set}
 :::{tab-item} CLI
 :sync: cli
 
 ```bash
-$ tesseract-runtime --output-format json+binref --output-path /tmp/output apply @examples/vectoradd/example_inputs.json
+$ tesseract from-source examples/vectoradd --output-format json+binref --output-path /tmp/output apply @examples/vectoradd/example_inputs.json
 {"result":{"object_type":"array","shape":[3],"dtype":"float64","data":{"buffer":"7796fb36-849a-42ce-8288-a07426111f0c.bin:0","encoding":"binref"}}}
 
 $ ls /tmp/output
@@ -133,7 +127,7 @@ $ ls /tmp/output
 :sync: http
 
 ```bash
-$ tesseract-runtime --output-path /tmp/output serve
+$ tesseract from-source examples/vectoradd --output-path /tmp/output serve
 $ curl \
   -H "Accept: application/json+binref" \
   -H "Content-Type: application/json" \
@@ -159,7 +153,7 @@ Set the `TESSERACT_COMPRESSION=lz4` config variable to compress arrays in the ou
 `TESSERACT_COMPRESSION` only affects how a Tesseract encodes its _output_; inputs are always decoded according to their own per-array `compression` field, so no configuration is needed to read compressed data.
 
 ```bash
-$ TESSERACT_COMPRESSION=lz4 tesseract-runtime --output-format json+binref --output-path /tmp/output apply @examples/vectoradd/example_inputs.json
+$ TESSERACT_COMPRESSION=lz4 tesseract from-source examples/vectoradd --output-format json+binref --output-path /tmp/output apply @examples/vectoradd/example_inputs.json
 {"result":{"object_type":"array","shape":[3],"dtype":"float64","data":{"buffer":"....bin:0:44","encoding":"binref","compression":"lz4"}}}
 ```
 
