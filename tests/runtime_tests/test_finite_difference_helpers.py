@@ -120,21 +120,55 @@ def test_each_point_is_evaluated_once(simple_inputs, algorithm, n_evaluations):
     assert np.allclose(vjp["s"], 12.0)
 
 
-def test_jacobian_of_an_input_without_elements():
-    """Nothing is perturbed, but the empty Jacobian still has the output's shape."""
+@pytest.mark.parametrize("algorithm,n_points", [("central", 3), ("forward", 2)])
+def test_jacobian_of_an_input_without_elements(algorithm, n_points):
+    """Nothing is perturbed, but the empty Jacobian still has the output's shape.
+
+    Central differences evaluate the base point for that shape once, however many
+    inputs are empty; forward differences already have it.
+    """
 
     class In(BaseModel):
         x: Differentiable[Array[(None,), Float64]]
         y: Differentiable[Float64]
+        z: Differentiable[Array[(None,), Float64]]
+
+    points = []
 
     def apply(inputs):
+        points.append(float(inputs.y))
         return {"out": np.full(3, inputs.y)}
 
     jac = finite_difference_jacobian(
-        apply, In(x=np.zeros(0), y=1.0), {"x", "y"}, {"out"}
+        apply,
+        In(x=np.zeros(0), y=1.0, z=np.zeros(0)),
+        {"x", "y", "z"},
+        {"out"},
+        algorithm=algorithm,
     )
-    assert jac["out"]["x"].shape == (3, 0)
+    assert jac["out"]["x"].shape == jac["out"]["z"].shape == (3, 0)
     assert np.allclose(jac["out"]["y"], np.ones(3))
+    assert len(points) == len(set(points)) == n_points
+
+
+def test_unknown_algorithm_is_rejected(simple_inputs):
+    """Annotations are not enforced for users, so the helpers check the name."""
+    from typeguard import suppress_type_checks
+
+    with suppress_type_checks():
+        with pytest.raises(ValueError, match="Unknown algorithm"):
+            finite_difference_jacobian(
+                linear_apply, simple_inputs, {"a"}, {"result"}, algorithm="Central"
+            )
+        with pytest.raises(ValueError, match="Unknown algorithm"):
+            finite_difference_vjp(
+                linear_apply,
+                simple_inputs,
+                {"a"},
+                {"result"},
+                {"result": np.ones(3)},
+                algorithm="Central",
+            )
 
 
 @pytest.mark.parametrize("algorithm", ["central", "forward", "stochastic"])
