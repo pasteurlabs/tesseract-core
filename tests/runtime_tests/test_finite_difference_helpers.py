@@ -81,6 +81,82 @@ def test_apply_returning_a_dict(simple_inputs, algorithm):
     assert np.allclose(vjp["a"], [2.0, 2.0, 2.0], atol=1e-4)
 
 
+@pytest.mark.parametrize(
+    "algorithm, n_evaluations",
+    # 2n for central and n + 1 for forward differences, with n = 4 input elements.
+    # Stochastic falls back to central for an input this small.
+    [("central", 8), ("forward", 5), ("stochastic", 8)],
+)
+def test_each_point_is_evaluated_once(simple_inputs, algorithm, n_evaluations):
+    """All outputs share the evaluations, so more outputs do not cost more."""
+    points = []
+
+    def two_output_apply(inputs):
+        points.append((*inputs.a, inputs.s))
+        return {"scaled": inputs.a * inputs.s, "total": np.sum(inputs.a) * inputs.s}
+
+    jac = finite_difference_jacobian(
+        two_output_apply,
+        simple_inputs,
+        {"a", "s"},
+        {"scaled", "total"},
+        algorithm=algorithm,
+    )
+    assert len(points) == len(set(points)) == n_evaluations
+    assert np.allclose(jac["scaled"]["s"], [1.0, 2.0, 3.0])
+    assert np.allclose(jac["total"]["a"], [2.0, 2.0, 2.0])
+
+    points.clear()
+    vjp = finite_difference_vjp(
+        two_output_apply,
+        simple_inputs,
+        {"a", "s"},
+        {"scaled", "total"},
+        {"scaled": np.ones(3), "total": np.float64(1.0)},
+        algorithm=algorithm,
+    )
+    assert len(points) == len(set(points)) == n_evaluations
+    assert np.allclose(vjp["a"], [4.0, 4.0, 4.0])
+    assert np.allclose(vjp["s"], 12.0)
+
+
+def test_jacobian_of_an_input_without_elements():
+    """Nothing is perturbed, but the empty Jacobian still has the output's shape."""
+
+    class In(BaseModel):
+        x: Differentiable[Array[(None,), Float64]]
+        y: Differentiable[Float64]
+
+    def apply(inputs):
+        return {"out": np.full(3, inputs.y)}
+
+    jac = finite_difference_jacobian(
+        apply, In(x=np.zeros(0), y=1.0), {"x", "y"}, {"out"}
+    )
+    assert jac["out"]["x"].shape == (3, 0)
+    assert np.allclose(jac["out"]["y"], np.ones(3))
+
+
+@pytest.mark.parametrize("algorithm", ["central", "forward", "stochastic"])
+def test_no_outputs_perturb_nothing(simple_inputs, algorithm):
+    """With no outputs to differentiate, no perturbed point is evaluated."""
+    base = (*simple_inputs.a, simple_inputs.s)
+
+    def apply(inputs):
+        assert (*inputs.a, inputs.s) == base, "perturbed point evaluated"
+        return dict_apply(inputs)
+
+    jac = finite_difference_jacobian(
+        apply, simple_inputs, {"a", "s"}, set(), algorithm=algorithm
+    )
+    assert jac == {}
+    vjp = finite_difference_vjp(
+        apply, simple_inputs, {"a", "s"}, set(), {}, algorithm=algorithm
+    )
+    assert np.allclose(vjp["a"], 0.0)
+    assert np.allclose(vjp["s"], 0.0)
+
+
 class TestFiniteDifferenceJacobian:
     def test_linear_jacobian_central(self, simple_inputs):
         """Test Jacobian computation with central differences on a linear function."""

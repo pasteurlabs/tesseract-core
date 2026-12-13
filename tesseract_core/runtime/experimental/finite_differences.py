@@ -20,8 +20,8 @@ from numpy.typing import ArrayLike
 from pydantic import BaseModel
 
 from tesseract_core.runtime.testing.finite_differences import (
-    _compute_central_diff_row,
-    _compute_forward_diff_row,
+    _compute_central_diff_rows,
+    _compute_forward_diff_rows,
     _dump_outputs,
     _step_too_small,
 )
@@ -131,31 +131,15 @@ def finite_difference_jacobian(
     inputs_dict = inputs.model_dump()
     eps = _resolve_eps(eps, jac_inputs)
 
-    # Get reference outputs for shape information and for forward differences
-    base_outputs = _dump_outputs(apply_fn(inputs))
-
-    # Build the result structure
-    result: dict[str, dict[str, ArrayLike]] = {}
-    for out_path in jac_outputs:
-        result[out_path] = {}
-        out_val = get_at_path(base_outputs, out_path)
-        out_shape = np.asarray(out_val).shape
-
-        for in_path in jac_inputs:
-            in_val = get_at_path(inputs_dict, in_path)
-            in_arr = np.asarray(in_val)
-            in_shape = in_arr.shape
-
-            # Initialize Jacobian with shape (*output_shape, *input_shape)
-            jac_shape = (*out_shape, *in_shape) if in_shape else out_shape
-            result[out_path][in_path] = np.zeros(jac_shape, dtype=np.float64)
+    # Filled by the algorithms, as the output shapes are only known once apply
+    # has been evaluated
+    result: dict[str, dict[str, ArrayLike]] = {out_path: {} for out_path in jac_outputs}
 
     if algorithm == "stochastic":
         _compute_jacobian_stochastic(
             apply_fn,
             inputs,
             inputs_dict,
-            base_outputs,
             jac_inputs,
             jac_outputs,
             result,
@@ -168,7 +152,6 @@ def finite_difference_jacobian(
             apply_fn,
             inputs,
             inputs_dict,
-            base_outputs,
             jac_inputs,
             jac_outputs,
             result,
@@ -183,7 +166,6 @@ def _compute_jacobian_elementwise(
     apply_fn: Callable,
     inputs: BaseModel,
     inputs_dict: dict,
-    base_outputs: dict,
     jac_inputs: set[str],
     jac_outputs: set[str],
     result: dict[str, dict[str, ArrayLike]],
@@ -194,6 +176,9 @@ def _compute_jacobian_elementwise(
     """Compute Jacobian by perturbing each input element individually."""
     input_schema = type(inputs)
 
+    # Only needed for forward differences
+    base_outputs = _dump_outputs(apply_fn(inputs)) if algorithm == "forward" else None
+
     for in_path in jac_inputs:
         in_val = get_at_path(inputs_dict, in_path)
         in_arr = np.asarray(in_val)
@@ -203,43 +188,54 @@ def _compute_jacobian_elementwise(
         # Handle scalars
         indices = list(np.ndindex(in_shape)) if in_shape else [()]
 
-        for idx in indices:
+        if not indices:
+            # Nothing to perturb, so the shape of the empty Jacobian has to
+            # come from the base outputs
+            if base_outputs is None:
+                base_outputs = _dump_outputs(apply_fn(inputs))
             for out_path in jac_outputs:
-                if algorithm == "central":
-                    grad = _compute_central_diff_row(
-                        apply_fn,
-                        inputs_dict,
-                        input_schema,
-                        in_path,
-                        out_path,
-                        idx,
-                        in_eps,
-                    )
-                elif algorithm == "forward":
-                    grad = _compute_forward_diff_row(
-                        apply_fn,
-                        inputs_dict,
-                        base_outputs,
-                        input_schema,
-                        in_path,
-                        out_path,
-                        idx,
-                        in_eps,
-                    )
-                else:
-                    raise ValueError(f"Unknown algorithm {algorithm}")
+                out_shape = np.shape(get_at_path(base_outputs, out_path))
+                result[out_path][in_path] = np.zeros((*out_shape, *in_shape))
 
-                if idx:
-                    result[out_path][in_path][(Ellipsis, *idx)] = grad
-                else:
-                    result[out_path][in_path][...] = grad
+        for idx in indices:
+            # One set of evaluations gives the row of every output
+            if algorithm == "central":
+                grads = _compute_central_diff_rows(
+                    apply_fn,
+                    inputs_dict,
+                    input_schema,
+                    in_path,
+                    jac_outputs,
+                    idx,
+                    in_eps,
+                )
+            elif algorithm == "forward":
+                grads = _compute_forward_diff_rows(
+                    apply_fn,
+                    inputs_dict,
+                    base_outputs,
+                    input_schema,
+                    in_path,
+                    jac_outputs,
+                    idx,
+                    in_eps,
+                )
+            else:
+                raise ValueError(f"Unknown algorithm {algorithm}")
+
+            for out_path, grad in grads.items():
+                if in_path not in result[out_path]:
+                    # Initialize Jacobian with shape (*output_shape, *input_shape)
+                    jac_shape = (*np.shape(grad), *in_shape)
+                    result[out_path][in_path] = np.zeros(jac_shape, dtype=np.float64)
+
+                result[out_path][in_path][(Ellipsis, *idx)] = grad
 
 
 def _compute_jacobian_stochastic(
     apply_fn: Callable,
     inputs: BaseModel,
     inputs_dict: dict,
-    base_outputs: dict,
     jac_inputs: set[str],
     jac_outputs: set[str],
     result: dict[str, dict[str, ArrayLike]],
@@ -286,7 +282,6 @@ def _compute_jacobian_stochastic(
             apply_fn,
             inputs,
             inputs_dict,
-            base_outputs,
             jac_inputs,
             jac_outputs,
             result,
@@ -294,6 +289,9 @@ def _compute_jacobian_stochastic(
             algorithm="central",
         )
         return
+
+    # Get reference outputs for shape information
+    base_outputs = _dump_outputs(apply_fn(inputs))
 
     # Collect output shapes
     output_info = {}
@@ -304,6 +302,11 @@ def _compute_jacobian_stochastic(
             "shape": out_arr.shape,
             "size": out_arr.size if out_arr.shape else 1,
         }
+
+        # Initialize Jacobians with shape (*output_shape, *input_shape)
+        for in_path, info in input_info.items():
+            jac_shape = (*out_arr.shape, *info["shape"])
+            result[out_path][in_path] = np.zeros(jac_shape, dtype=np.float64)
 
     # Accumulate Jacobian estimates
     for _ in range(num_samples):
@@ -672,31 +675,31 @@ def finite_difference_vjp(
 
             for idx in indices:
                 # Compute gradient and contract with cotangent for each output
+                if algorithm == "central":
+                    grads = _compute_central_diff_rows(
+                        apply_fn,
+                        inputs_dict,
+                        input_schema,
+                        in_path,
+                        vjp_outputs,
+                        idx,
+                        in_eps,
+                    )
+                elif algorithm == "forward":
+                    grads = _compute_forward_diff_rows(
+                        apply_fn,
+                        inputs_dict,
+                        base_outputs,
+                        input_schema,
+                        in_path,
+                        vjp_outputs,
+                        idx,
+                        in_eps,
+                    )
+                else:
+                    raise ValueError(f"Unknown algorithm {algorithm}")
                 vjp_value = 0.0
-                for out_path in vjp_outputs:
-                    if algorithm == "central":
-                        grad = _compute_central_diff_row(
-                            apply_fn,
-                            inputs_dict,
-                            input_schema,
-                            in_path,
-                            out_path,
-                            idx,
-                            in_eps,
-                        )
-                    elif algorithm == "forward":
-                        grad = _compute_forward_diff_row(
-                            apply_fn,
-                            inputs_dict,
-                            base_outputs,
-                            input_schema,
-                            in_path,
-                            out_path,
-                            idx,
-                            in_eps,
-                        )
-                    else:
-                        raise ValueError(f"Unknown algorithm {algorithm}")
+                for out_path, grad in grads.items():
                     cotangent = np.asarray(cotangent_vector[out_path])
                     vjp_value += np.sum(cotangent * grad)
 
@@ -766,17 +769,17 @@ def _compute_vjp_stochastic(
             in_eps = eps[in_path]
             indices = list(np.ndindex(in_shape)) if in_shape else [()]
             for idx in indices:
+                grads = _compute_central_diff_rows(
+                    apply_fn,
+                    inputs_dict,
+                    input_schema,
+                    in_path,
+                    vjp_outputs,
+                    idx,
+                    in_eps,
+                )
                 vjp_value = 0.0
-                for out_path in vjp_outputs:
-                    grad = _compute_central_diff_row(
-                        apply_fn,
-                        inputs_dict,
-                        input_schema,
-                        in_path,
-                        out_path,
-                        idx,
-                        in_eps,
-                    )
+                for out_path, grad in grads.items():
                     cotangent = np.asarray(cotangent_vector[out_path])
                     vjp_value += np.sum(cotangent * grad)
                 if idx:
