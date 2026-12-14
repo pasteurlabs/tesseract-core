@@ -100,7 +100,8 @@ def fresh_parallel_reads(monkeypatch):
 @pytest.fixture
 def fake_agent(monkeypatch):
     agent = FakeNixlAgent()
-    monkeypatch.setattr(cuda_nixl, "_MAIN_AGENT", agent)
+    monkeypatch.setattr(cuda_nixl, "_EXPORT_AGENT", agent)
+    monkeypatch.setattr(cuda_nixl, "_READ_AGENT", agent)
     monkeypatch.setattr(cuda_nixl, "_PARALLEL_READ_AGENT", agent)
     # Each test's fake agent starts without registrations.
     monkeypatch.setattr(cuda_nixl, "_EXPORTS", {})
@@ -263,7 +264,8 @@ def test_empty_array_crosses_without_nixl(mocked_cuda, monkeypatch):
     def no_agent():
         raise AssertionError("an empty array must not create a NIXL agent")
 
-    monkeypatch.setattr(cuda_nixl, "_get_main_agent", no_agent)
+    monkeypatch.setattr(cuda_nixl, "_get_export_agent", no_agent)
+    monkeypatch.setattr(cuda_nixl, "_get_read_agent", no_agent)
 
     group = cuda_nixl.NixlExportGroup()
     out = cuda_nixl.dump_nixl_arraydict(FakeCudaArray((0, 3), data_ptr=0), group)
@@ -357,20 +359,32 @@ def test_large_array_is_read_in_parallel_spans(mocked_cuda, fake_agent, monkeypa
     assert fake_agent.removed_agents == ["producer"]
 
 
-def test_only_split_reads_use_the_parallel_read_agent(mocked_cuda, monkeypatch):
+def test_exports_and_reads_use_separate_agents(mocked_cuda, monkeypatch):
+    """No agent both exports and reads, and only split reads use the parallel-read agent."""
     from tesseract_core.runtime import config
 
-    main, parallel = FakeNixlAgent(), FakeNixlAgent()
-    monkeypatch.setattr(cuda_nixl, "_MAIN_AGENT", main)
+    export, read, parallel = FakeNixlAgent(), FakeNixlAgent(), FakeNixlAgent()
+    monkeypatch.setattr(cuda_nixl, "_EXPORT_AGENT", export)
+    monkeypatch.setattr(cuda_nixl, "_READ_AGENT", read)
     monkeypatch.setattr(cuda_nixl, "_PARALLEL_READ_AGENT", parallel)
+    monkeypatch.setattr(cuda_nixl, "_EXPORTS", {})
+    monkeypatch.setattr(cuda_nixl, "_EXPORT_USERS", collections.Counter())
     monkeypatch.setattr(cuda_nixl, "_PARALLEL_MIN_BYTES", 64)
     config.update_config(nixl_parallel_reads=4)
 
+    group = cuda_nixl.NixlExportGroup()
+    cuda_nixl.dump_nixl_arraydict(FakeCudaArray((8,)), group)
+    group.release()
+    assert len(export.registered) == len(export.deregistered) == 1
+
     cuda_nixl.load_nixl_arraydict(_nixl_val((8,)))
-    assert (len(main.xfers), len(parallel.xfers)) == (1, 0)
+    assert (len(read.xfers), len(parallel.xfers)) == (1, 0)
 
     cuda_nixl.load_nixl_arraydict(_nixl_val((16,)))
-    assert (len(main.xfers), len(parallel.xfers)) == (1, 4)
+    assert (len(read.xfers), len(parallel.xfers)) == (1, 4)
+
+    assert not export.xfers
+    assert not export.remote_agents
 
 
 def test_parallel_spans_cover_an_uneven_array(fake_agent, monkeypatch):
@@ -400,9 +414,9 @@ def test_failed_parallel_read_waits_for_every_read(
 
 
 def test_agents_use_the_configured_workers_and_tcp_segments(monkeypatch):
-    """The parallel-read agent gets one UCX worker per read, the main agent one.
+    """The parallel-read agent gets one UCX worker per read, the other agents one.
 
-    Both use the configured TCP segment size, unless a UCX variable is already set.
+    All use the configured TCP segment size, unless a UCX variable is already set.
     """
     from types import SimpleNamespace
 
@@ -424,15 +438,21 @@ def test_agents_use_the_configured_workers_and_tcp_segments(monkeypatch):
     )
     environ = {"UCX_TCP_RX_SEG_SIZE": "64k"}
     monkeypatch.setattr(cuda_nixl.os, "environ", environ)
-    monkeypatch.setattr(cuda_nixl, "_MAIN_AGENT", None)
+    monkeypatch.setattr(cuda_nixl, "_EXPORT_AGENT", None)
+    monkeypatch.setattr(cuda_nixl, "_READ_AGENT", None)
     monkeypatch.setattr(cuda_nixl, "_PARALLEL_READ_AGENT", None)
     monkeypatch.setattr(cuda_nixl, "_import_nixl_api", lambda: fake_api)
     config.update_config(nixl_parallel_reads=3, nixl_ucx_tcp_seg_size="2m")
 
-    cuda_nixl._get_main_agent()
+    cuda_nixl._get_export_agent()
+    cuda_nixl._get_read_agent()
     cuda_nixl._get_parallel_read_agent()
 
-    assert backends == [("UCX", {"num_workers": "1"}), ("UCX", {"num_workers": "3"})]
+    assert backends == [
+        ("UCX", {"num_workers": "1"}),
+        ("UCX", {"num_workers": "1"}),
+        ("UCX", {"num_workers": "3"}),
+    ]
     assert environ == {"UCX_TCP_RX_SEG_SIZE": "64k", "UCX_TCP_TX_SEG_SIZE": "2m"}
 
 
@@ -476,10 +496,10 @@ def test_missing_nixl_names_the_matching_build(monkeypatch):
     )
     monkeypatch.setattr(cuda_nixl.ctypes, "CDLL", lambda *args, **kwargs: None)
     monkeypatch.delitem(sys.modules, "nixl._api", raising=False)
-    monkeypatch.setattr(cuda_nixl, "_MAIN_AGENT", None)
+    monkeypatch.setattr(cuda_nixl, "_EXPORT_AGENT", None)
 
     with pytest.raises(RuntimeError) as exc_info:
-        cuda_nixl._get_main_agent()
+        cuda_nixl._get_export_agent()
     message = str(exc_info.value)
     assert "CUDA 99.2" in message
     assert "/env/libcudart.so.99" in message
