@@ -735,7 +735,7 @@ def test_output_to_bytes_mixed_gpu_and_cpu_arrays(mocked_cuda):
     The config only makes cuda_ipc *available*; the per-call ``gpu_transport``
     kwarg is what *selects* it for this response.
     """
-    import orjson
+    import meteorjson
     import pybase64
     from pydantic import BaseModel
 
@@ -754,7 +754,7 @@ def test_output_to_bytes_mixed_gpu_and_cpu_arrays(mocked_cuda):
         gpu=FakeCudaArray((3,), "<f4"),
         cpu=np.arange(3, dtype=np.float32),
     )
-    payload = orjson.loads(
+    payload = meteorjson.loads(
         output_to_bytes(
             model,
             "json+base64",
@@ -1024,7 +1024,7 @@ def test_output_to_bytes_splits_host_encoding_and_device_transport(monkeypatch):
             return {}
 
     monkeypatch.setattr(file_interactions, "TypeAdapter", FakeAdapter)
-    monkeypatch.setattr(file_interactions.orjson, "dumps", lambda d: b"{}")
+    monkeypatch.setattr(file_interactions.meteorjson, "dumps", lambda d: b"{}")
 
     file_interactions.output_to_bytes({"y": 1}, "json+base64", gpu_transport="cuda_ipc")
     assert captured["context"] == {
