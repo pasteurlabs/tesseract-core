@@ -7,7 +7,7 @@ og:description: "What Tesseract does and doesn't protect against when you build,
 
 A Tesseract is a form of code. Building or running one gives that code the same access to your machine as any other program you run. Containerization helps by providing some degree of isolation, but is not a watertight sandbox.
 
-In general, Tesseract assumes that everyone who has access to one isn't actively trying to break it, and that users are friendly towards each other. Specifically, Tesseract is not built to be exposed directly to strangers on the internet.
+Tesseracts are intended to be built, run, and served between parties who trust each other, such as colleagues within a team or organization. Used this way, the examples below come down to trusting your colleagues rather than defending against attackers. Other usage patterns, such as exposing a Tesseract directly to strangers on the internet, carry far greater risks (anyone could crash it, or read and overwrite other users' data) and are strongly discouraged.
 
 ## Examples
 
@@ -39,5 +39,5 @@ When several people share one served Tesseract, they share these directories too
 ## Best practices
 
 - **Don't build Tesseracts you don't trust.** `tesseract build` installs whatever the requirements file lists, copies in whatever `package_data` and local requirements point at (even outside the Tesseract's folder), runs `custom_build_steps`, and pulls the configured `base_image`. Treat it like `docker build` on an untrusted Dockerfile.
-- **Don't execute Tesseracts you don't trust.** Whether running direct from source (`Tesseract.from_source`, `Tesseract.from_tesseract_api`, `tesseract-runtime ...`) or from an image (`tesseract run`, `tesseract serve`, and `Tesseract.from_image`), assume Tesseracts can run arbitrary code on your machine.
-- **Don't serve on a public IP address unless something else limits who can connect.** `tesseract serve` binds to `127.0.0.1` by default, which is reachable only from the local machine. This is not the case when passing for example `--host-ip 0.0.0.0`, which opens the Tesseract to the entire network. To limit access, use a firewall, VPN, or authenticating reverse proxy.
+- **Don't execute Tesseracts you don't trust.** Assume any Tesseract can run arbitrary code on your machine, whether you run it from source (`Tesseract.from_source`, `Tesseract.from_tesseract_api`, `tesseract-runtime ...`) or from an image (`tesseract run`, `tesseract serve`, `Tesseract.from_image`).
+- **Don't let untrusted users call served Tesseracts.** `tesseract serve` binds to `127.0.0.1` by default, which is reachable only from the local machine. This is not the case when passing for example `--host-ip 0.0.0.0`, which opens the Tesseract to the entire network. To limit access, use a firewall, VPN, or authenticating reverse proxy.
