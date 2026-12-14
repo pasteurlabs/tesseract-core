@@ -17,7 +17,7 @@ dependencies = [
     "pip",
     "packaging",
     "pybase64",
-    "orjson",
+    "meteorjson",
 ]
 dynamic = [
     # Injected via hatch-vcs
@@ -48,7 +48,7 @@ runtime = [
     "fsspec[http,s3]<=2026.9.0,>=2024.12",
     "s3fs<=2026.9.0,>=2024.12",  # enters via fsspec[s3]; pin explicitly so the oldest resolution can't pair an ancient s3fs with a modern aiobotocore
     "pybase64<=1.5.2,>=1.4",
-    "orjson<=3.13.0,>=3.10",
+    "meteorjson<=3.13.0,>=3.13",
     "numpy<=2.5.5,>=1.26",
     "debugpy<=1.8.22,>=1.8.14",
     "mlflow-skinny<=3.18.0,>=3.7.0",

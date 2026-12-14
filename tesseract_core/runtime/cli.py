@@ -4,10 +4,12 @@
 """This module provides a command-line interface for interacting with the Tesseract runtime."""
 
 import argparse
+import copy
+import difflib
 import inspect
 import io
+import multiprocessing
 import os
-import signal
 import sys
 import threading
 import time
@@ -29,12 +31,13 @@ from typing import (
 
 import requests
 import typer
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from pydantic_core import from_json
 
-# typer vendors its own click (and does not depend on click), so the exceptions
+# typer vendors its own click (and does not depend on click), so these names
 # must come from the click typer actually runs, not from a separately installed one.
-from typer._click.exceptions import BadParameter, UsageError
+from typer._click.core import Context
+from typer._click.exceptions import BadParameter, NoSuchOption, UsageError
 
 import tesseract_core.runtime.experimental
 from tesseract_core.runtime.config import RuntimeConfig, get_config, update_config
@@ -59,6 +62,7 @@ from tesseract_core.runtime.testing.finite_differences import (
     CheckGradientsSpec,
     run_gradient_check,
 )
+from tesseract_core.runtime.validation_errors import reword_message
 
 CONFIG_FIELDS = {
     str(field_name): field.annotation
@@ -78,12 +82,78 @@ def _enum_to_val(val: Any) -> Any:
     return val
 
 
+class RuntimeTyperGroup(typer.core.TyperGroup):
+    """A Typer group that accepts its options after the command too.
+
+    The two context settings on `app` do the main work, with no custom class:
+    `allow_interspersed_args` lets click take the group's options from anywhere,
+    and `ignore_unknown_options` passes the rest on to the command in order.
+    Left to click alone, though, those settings get three cases wrong, which
+    the methods below put right:
+
+    - `apply --help` shows the group's help rather than `apply`'s, because the
+      group takes `--help` from anywhere too (`parse_args`).
+    - `apply --help` doesn't list the global options, although they may now
+      follow the command, and `apply --output-path out --help` fails with
+      "No such option" (`get_command`).
+    - `--bogus apply` reports "No such command '--bogus'", because the unknown
+      option is passed on as if it were the command (`resolve_command`).
+
+    Each case has a test in tests/runtime_tests/test_runtime_cli.py.
+    """
+
+    def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
+        """Parse the arguments, leaving `CMD --help` to the command."""
+        if any(arg in ctx.help_option_names for arg in args):
+            ctx.allow_interspersed_args = False
+        return super().parse_args(ctx, args)
+
+    def get_command(self, ctx: Context, cmd_name: str) -> Any:
+        """Get a command, listing the group's options in its help as well."""
+        command = super().get_command(ctx, cmd_name)
+        if command is None:
+            return None
+        # They may be given after the command, so `CMD --help` shows them too.
+        # Only shown: the group takes their values, so the command never sees
+        # them, except when parsing falls back to the usual order for --help.
+        shown = []
+        for param in self.get_params(ctx):
+            if param.name in CONFIG_FIELDS:
+                param = copy.copy(param)
+                param.expose_value = False
+                param.rich_help_panel = "Global options"
+                shown.append(param)
+        command = copy.copy(command)
+        command.params = [*command.params, *shown]
+        return command
+
+    def resolve_command(
+        self, ctx: Context, args: list[str]
+    ) -> tuple[str | None, Any, list[str]]:
+        """Resolve the command, reporting an unknown option before it as an option."""
+        # Unknown options are passed on, so one before the command would
+        # otherwise be reported as "No such command '--bogus'".
+        if args and args[0].startswith("-"):
+            options = [opt for param in self.get_params(ctx) for opt in param.opts]
+            raise NoSuchOption(
+                args[0],
+                possibilities=difflib.get_close_matches(args[0], options),
+                ctx=ctx,
+            )
+        return super().resolve_command(ctx, args)
+
+
 app = typer.Typer(
     name="tesseract-runtime",
+    cls=RuntimeTyperGroup,
     no_args_is_help=True,
-    help="Invoke the Tesseract runtime.",
+    help="Invoke the Tesseract runtime. Options may be given before or after the command.",
     invoke_without_command=True,
-    context_settings={"help_option_names": ["-h", "--help"]},
+    context_settings={
+        "help_option_names": ["-h", "--help"],
+        "allow_interspersed_args": True,
+        "ignore_unknown_options": True,
+    },
 )
 
 
@@ -95,11 +165,7 @@ def _prettify_docstring(docstr: str) -> str:
     return "\n".join([docstring_lines[0].lstrip(), dedented_lines])
 
 
-# Prefixes pydantic puts in front of messages raised by validators.
-_VALIDATOR_MESSAGE_PREFIXES = ("Value error, ", "Assertion failed, ")
-
-
-def _format_validation_error(error: ValidationError) -> str:
+def _format_validation_error(error: ValidationError, schema: type[BaseModel]) -> str:
     """Render a payload validation error as one plain line per problem.
 
     Each line names the location of the offending value and what is wrong with it.
@@ -110,10 +176,7 @@ def _format_validation_error(error: ValidationError) -> str:
     lines = [f"Invalid inputs ({count} validation error{'s' if count != 1 else ''}):"]
     for err in error.errors(include_url=False, include_input=False):
         location = ".".join(str(part) for part in err["loc"]) or "<payload>"
-        message = err["msg"]
-        for prefix in _VALIDATOR_MESSAGE_PREFIXES:
-            message = message.removeprefix(prefix)
-        message = message.replace("\n", "\n    ")
+        message = reword_message(err, schema).replace("\n", "\n    ")
         lines.append(f"  {location}: {message}")
     return "\n".join(lines)
 
@@ -131,7 +194,10 @@ def _parse_payload(value: Any) -> dict[str, Any]:
             raise BadParameter(f"Could not read data from path {value}.") from e
 
     # Use pydantic from_json here because it is much faster, and the payload may be large.
-    return from_json(value)
+    try:
+        return from_json(value)
+    except ValueError as e:
+        raise BadParameter(f"Could not parse payload as JSON: {e}") from e
 
 
 def _parse_eps_for(values: list[str]) -> dict[str, float]:
@@ -499,17 +565,28 @@ def _exit_when_parent_closes(fd: int) -> None:
     However, reading a pipe the parent is meant to hold open is guaranteed to
     return EOF if the parent is no longer live.
     """
+    # uvicorn's workers reopen stdin when they start. On Windows they would then
+    # block for as long as our thread below is reading the pipe, so we read from
+    # a duplicate of it, and replace stdin itself with an empty file (os.devnull).
+    watched = os.dup(fd)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, fd)
+    os.close(null)
 
     def watch() -> None:
         try:
-            while os.read(fd, 1):
+            while os.read(watched, 1):
                 # Nothing is expected to be written; a stray byte is not EOF.
                 pass
         except OSError:
             pass
-        # Ask uvicorn to stop rather than dying where we stand, so workers are
-        # shut down and the port is released.
-        os.kill(os.getpid(), signal.SIGTERM)
+        # Nobody is left to wait for a graceful shutdown, so we kill uvicorn's
+        # workers (our multiprocessing children) before exiting. Uvicorn's own
+        # shutdown is no option on Windows, where it stops workers with a
+        # CTRL_BREAK_EVENT that does not reliably reach them.
+        for child in multiprocessing.active_children():
+            child.kill()
+        os._exit(1)
 
     threading.Thread(target=watch, daemon=True, name="parent-watch").start()
 
@@ -631,7 +708,7 @@ def _create_user_defined_cli_command(
             except ValidationError as e:
                 # The command was used correctly; the data it was given is invalid.
                 # Report that as plain lines, not as a usage error.
-                typer.echo(_format_validation_error(e), err=True)
+                typer.echo(_format_validation_error(e, InputSchema), err=True)
                 raise typer.Exit(code=2) from e
 
         if output_path:
@@ -753,7 +830,8 @@ def _apply_global_options() -> None:
     """Apply the global config options in argv before any command is registered.
 
     Typer only parses them when the app runs, which is after the Tesseract API
-    has been imported and the debugger would have to be attached.
+    has been imported and the debugger would have to be attached. Options after
+    the command are seen too, as the group takes its options from anywhere.
     """
     command = typer.main.get_command(app)
     try:

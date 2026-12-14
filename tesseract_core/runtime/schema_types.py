@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from abc import ABCMeta
+from collections.abc import Mapping
 from enum import IntEnum
 from functools import partial
 from typing import (
@@ -24,6 +25,7 @@ from pydantic_core import PydanticCustomError, ValidationError, core_schema
 from tesseract_core.runtime.array_encoding import (
     ALLOWED_DTYPE_NAMES,
     AllowedDtypes,
+    check_encoded_array_metadata,
     decode_array,
     encode_array,
     get_array_model,
@@ -144,7 +146,9 @@ class PydanticArrayAnnotation(metaclass=ArrayAnnotationType):
         )
 
         def _simplify_array_errors(
-            value: Any, handler: core_schema.ValidatorFunctionWrapHandler
+            value: Any,
+            handler: core_schema.ValidatorFunctionWrapHandler,
+            info: ValidationInfo,
         ) -> Any:
             """Wrap validator that simplifies array validation errors.
 
@@ -155,8 +159,17 @@ class PydanticArrayAnnotation(metaclass=ArrayAnnotationType):
             try:
                 return handler(value)
             except ValidationError as e:
-                # Find the most informative error from the validation errors
                 errors = e.errors()
+                is_encoded = isinstance(value, Mapping)
+                if is_encoded:
+                    # Only the encoded form accepts a mapping. Report what is wrong with
+                    # its shape or dtype, and ignore the errors of the other branch.
+                    check_encoded_array_metadata(
+                        value, cls.expected_shape, cls.expected_dtype, info.context
+                    )
+                    errors = [err for err in errors if err["loc"][:1] == ("encoded",)]
+
+                # Find the most informative error from the validation errors
                 best_error = None
                 for err in errors:
                     err_type = err.get("type", "")
@@ -168,6 +181,20 @@ class PydanticArrayAnnotation(metaclass=ArrayAnnotationType):
                     if err_type == "value_error" and best_error is None:
                         best_error = err
 
+                if best_error is None and is_encoded and errors:
+                    # The encoded form itself is malformed (e.g. no data, or an unknown
+                    # encoding). Name the offending fields in the message, since the
+                    # error raised here has no location within the array.
+                    problems = "; ".join(
+                        f"{'.'.join(str(part) for part in err['loc'][1:])}: {err['msg']}"
+                        for err in errors
+                    )
+                    raise PydanticCustomError(
+                        "array_invalid_encoding",
+                        "Invalid encoded array ({problems})",
+                        {"problems": problems},
+                    ) from None
+
                 if best_error is None:
                     best_error = errors[-1] if errors else {"msg": "Invalid array"}
 
@@ -178,17 +205,22 @@ class PydanticArrayAnnotation(metaclass=ArrayAnnotationType):
                     best_error.get("ctx", {}),
                 ) from None
 
+        # The labels name each branch in the location of its errors, so that
+        # _simplify_array_errors can keep only the errors of the "encoded" branch.
         python_union_schema = core_schema.union_schema(
             [
-                load_from_dict_schema,
+                (load_from_dict_schema, "encoded"),
                 # when loading from Python, we also allow any array-like object
-                core_schema.with_info_plain_validator_function(python_to_array_),
+                (
+                    core_schema.with_info_plain_validator_function(python_to_array_),
+                    "python",
+                ),
             ],
             mode="left_to_right",
         )
 
         # Wrap union schemas to simplify error messages
-        wrapped_python_schema = core_schema.no_info_wrap_validator_function(
+        wrapped_python_schema = core_schema.with_info_wrap_validator_function(
             _simplify_array_errors,
             python_union_schema,
         )

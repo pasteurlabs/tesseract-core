@@ -304,13 +304,13 @@ def test_gradient_endpoint(testmodule, gradient_inout, endpoint_name):
         # -- Invalid jac_inputs, valid jac_outputs --
         # Unknown keys
         (
-            "String should match pattern",
+            "is not a differentiable input",
             {"array_seq.[0]", "array_dict.{a}", "scalar_diff", "invalid_key"},
             {"result_seq.[0]"},
         ),
         # Invalid container index
         (
-            "String should match pattern",
+            "is not a differentiable input",
             {"array_seq.[foobar]", "array_dict.{a}", "scalar_diff", "invalid_key"},
             {"result_seq.[0]"},
         ),
@@ -327,18 +327,18 @@ def test_gradient_endpoint(testmodule, gradient_inout, endpoint_name):
         ),
         # Non-differentiable keys
         (
-            "String should match pattern",
+            "is not a differentiable input",
             {"array_seq.[0]", "array_dict.{a}", "scalar"},
             {"result_seq.[0]"},
         ),
         # Container without index
         (
-            "String should match pattern",
+            "is not a differentiable input",
             {"array_seq", "array_dict.{a}", "scalar_diff"},
             {"result_seq.[0]"},
         ),
         (
-            "String should match pattern",
+            "is not a differentiable input",
             {"array_seq.[0]", "array_dict", "scalar_diff"},
             {"result_seq.[0]"},
         ),
@@ -347,19 +347,19 @@ def test_gradient_endpoint(testmodule, gradient_inout, endpoint_name):
         # -- Valid jac_inputs, invalid jac_outputs --
         # Unknown keys
         (
-            "String should match pattern",
+            "is not a differentiable output",
             {"array_seq.[0]", "array_dict.{a}", "scalar_diff"},
             {"result_seq.[0]", "invalid_key"},
         ),
         # Non-differentiable keys
         (
-            "String should match pattern",
+            "is not a differentiable output",
             {"array_seq.[0]", "array_dict.{a}", "scalar_diff"},
             {"result_seq.[0]", "result_arr"},
         ),
         # Container without index
         (
-            "String should match pattern",
+            "is not a differentiable output",
             {"array_seq.[0]", "array_dict.{a}", "scalar_diff"},
             {"result_seq"},
         ),
@@ -417,6 +417,41 @@ def test_gradient_endpoint_invalid(testmodule, gradient_inout_invalid, endpoint_
 
 
 @pytest.mark.parametrize(
+    "jac_inputs,jac_outputs,expected_msg",
+    [
+        (
+            [42],
+            ["result_seq.[0]"],
+            "Differentiable input path must be a string, got 42 of type int",
+        ),
+        (
+            ["scalar_diff"],
+            [["result_seq", 0]],
+            "Differentiable output path must be a string, got ['result_seq', 0] of type list",
+        ),
+        (
+            [{"key": "x" * 100}],
+            ["result_seq.[0]"],
+            "Differentiable input path must be a string, got {'key': '"
+            + "x" * 38
+            + "... of type dict",
+        ),
+    ],
+)
+def test_gradient_endpoint_non_string_path(
+    testmodule, jac_inputs, jac_outputs, expected_msg
+):
+    endpoints = create_endpoints(testmodule)
+    _, EndpointSchema, _ = _find_endpoint(endpoints, "jacobian")
+
+    with pytest.raises(ValidationError) as excinfo:
+        EndpointSchema.model_validate(
+            {"inputs": test_input, "jac_inputs": jac_inputs, "jac_outputs": jac_outputs}
+        )
+    assert [e["msg"] for e in excinfo.value.errors()] == [expected_msg]
+
+
+@pytest.mark.parametrize(
     "endpoint_name", ["jacobian_vector_product", "vector_jacobian_product"]
 )
 @pytest.mark.parametrize("failure_mode", ["missing", "extra", "invalid"])
@@ -436,7 +471,7 @@ def test_gradient_endpoint_bad_tangent(testmodule, endpoint_name, failure_mode):
         elif failure_mode == "extra":
             tangent_vector = {k: get_at_path(test_input, k) for k in grad_inp}
             tangent_vector["invalid_key"] = np.ones(10)
-            msg = "String should match pattern"
+            msg = "'invalid_key' is not a differentiable input"
         elif failure_mode == "invalid":
             tangent_vector = {k: "ahoy" for k in grad_inp}
             msg = "Could not parse value as a numeric array"
@@ -455,7 +490,7 @@ def test_gradient_endpoint_bad_tangent(testmodule, endpoint_name, failure_mode):
         elif failure_mode == "extra":
             cotangent_vector = {k: get_at_path(test_output, k) for k in grad_out}
             cotangent_vector["invalid_key"] = np.ones(10)
-            msg = "String should match pattern"
+            msg = "'invalid_key' is not a differentiable output"
         elif failure_mode == "invalid":
             cotangent_vector = {k: "ahoy" for k in grad_out}
             msg = "Could not parse value as a numeric array"

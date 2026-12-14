@@ -11,6 +11,7 @@ implementing analytical gradients.
     These are experimental and the API may change in future releases.
 """
 
+import warnings
 from collections.abc import Callable, Mapping
 from typing import Literal
 
@@ -370,6 +371,54 @@ def _compute_jacobian_stochastic(
                 result[out_path][in_path] += jac_contrib / num_samples
 
 
+#: Relative direction error of the applied JVP perturbation above which a
+#: warning is raised. Rounding to the input dtype can rotate the perturbation
+#: away from the tangent; the scale along the tangent is corrected exactly,
+#: the rotation is not.
+_JVP_DIRECTION_TOLERANCE = 0.01
+
+
+def _jvp_applied_step(
+    applied_steps: list[np.ndarray], tangents: list[np.ndarray], eps: float
+) -> float:
+    """Length of the step a JVP perturbation took along its tangent.
+
+    The JVP perturbs every input at once along ``eps * tangent``, and rounding
+    to each input's dtype changes the step per component, so there is no
+    single applied step like the Jacobian and VJP helpers have. The
+    least-squares scale ``s`` with ``applied ~= s * tangent`` is the length of
+    the step that was taken along the requested direction, and is what the
+    difference quotient has to be divided by.
+
+    ``applied_steps`` holds ``plus - reference`` per input (the full
+    perturbation for central differences, the one-sided step for forward),
+    already rounded to the input's dtype.
+    """
+    dtype = np.result_type(np.float64, *applied_steps, *tangents)
+    step = np.concatenate([np.ravel(a) for a in applied_steps], dtype=dtype)
+    tangent = np.concatenate([np.ravel(t) for t in tangents], dtype=dtype)
+    # Components whose requested step rounded to zero carry no information;
+    # leaving them out keeps them from dragging the fitted scale down.
+    active = step != 0
+    step_masked = step[active]
+    tan_masked = tangent[active]
+    scale = (np.vdot(tan_masked, step_masked) / np.vdot(tan_masked, tan_masked)).real
+    if not np.isfinite(scale) or scale <= 0:
+        raise _step_too_small(eps, "any input along the tangent")
+
+    intended = scale * tangent
+    direction_error = np.linalg.norm(step - intended) / np.linalg.norm(intended)
+    if direction_error > _JVP_DIRECTION_TOLERANCE:
+        warnings.warn(
+            "finite_difference_jvp: rounding to the input dtype moved the perturbation "
+            f"off the tangent, so the JVP may be off by about {direction_error:.0%} "
+            f"(eps={eps}). Try a larger eps or a per-input eps.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+    return float(scale)
+
+
 def finite_difference_jvp(
     apply_fn: Callable,
     inputs: BaseModel,
@@ -470,6 +519,8 @@ def finite_difference_jvp(
         inputs_minus_dict = inputs_dict.copy()
 
         moved = False
+        applied_steps = []
+        tangents = []
         for in_path in group_paths:
             in_val = np.asarray(get_at_path(inputs_dict, in_path))
             tangent = np.asarray(tangent_vector[in_path], dtype=in_val.dtype)
@@ -482,11 +533,15 @@ def finite_difference_jvp(
             if algorithm == "central":
                 reference = in_val - in_eps * tangent
                 inputs_minus_dict = set_at_path(inputs_minus_dict, {in_path: reference})
+            applied_steps.append(np.asarray(plus - reference))
+            tangents.append(tangent)
             moved = moved or bool(np.any(plus != reference))
 
         # Each step-size group is one pair of evaluations, so the check is per group.
         if not moved:
             raise _step_too_small(group_eps, "any input along the tangent")
+
+        denominator = _jvp_applied_step(applied_steps, tangents, group_eps)
 
         # Evaluate at perturbed points
         outputs_plus = _dump_outputs(
@@ -497,10 +552,8 @@ def finite_difference_jvp(
             reference_outputs = _dump_outputs(
                 apply_fn(type(inputs).model_validate(inputs_minus_dict))
             )
-            denominator = 2 * group_eps
         else:
             reference_outputs = base_outputs
-            denominator = group_eps
 
         for out_path in jvp_outputs:
             out_plus = np.asarray(get_at_path(outputs_plus, out_path))
