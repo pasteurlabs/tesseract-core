@@ -12,7 +12,7 @@ charset-normalizer==3.5.3
     # via requests
 colorama==0.4.6 ; sys_platform == 'win32'
     # via typer
-idna==3.21
+idna==3.22
     # via requests
 jinja2==3.1.6
     # via tesseract-core
@@ -34,9 +34,9 @@ orjson==3.13.0
     # via tesseract-core
 packaging==26.4
     # via tesseract-core
-pip==26.3
+pip==26.3.1
     # via tesseract-core
-pybase64==1.5.2
+pybase64==1.5.3
     # via tesseract-core
 pydantic==2.14.4
     # via
