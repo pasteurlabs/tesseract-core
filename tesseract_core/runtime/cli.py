@@ -8,8 +8,8 @@ import copy
 import difflib
 import inspect
 import io
+import multiprocessing
 import os
-import signal
 import sys
 import threading
 import time
@@ -565,17 +565,28 @@ def _exit_when_parent_closes(fd: int) -> None:
     However, reading a pipe the parent is meant to hold open is guaranteed to
     return EOF if the parent is no longer live.
     """
+    # uvicorn's workers reopen stdin when they start. On Windows they would then
+    # block for as long as our thread below is reading the pipe, so we read from
+    # a duplicate of it, and replace stdin itself with an empty file (os.devnull).
+    watched = os.dup(fd)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, fd)
+    os.close(null)
 
     def watch() -> None:
         try:
-            while os.read(fd, 1):
+            while os.read(watched, 1):
                 # Nothing is expected to be written; a stray byte is not EOF.
                 pass
         except OSError:
             pass
-        # Ask uvicorn to stop rather than dying where we stand, so workers are
-        # shut down and the port is released.
-        os.kill(os.getpid(), signal.SIGTERM)
+        # Nobody is left to wait for a graceful shutdown, so we kill uvicorn's
+        # workers (our multiprocessing children) before exiting. Uvicorn's own
+        # shutdown is no option on Windows, where it stops workers with a
+        # CTRL_BREAK_EVENT that does not reliably reach them.
+        for child in multiprocessing.active_children():
+            child.kill()
+        os._exit(1)
 
     threading.Thread(target=watch, daemon=True, name="parent-watch").start()
 
