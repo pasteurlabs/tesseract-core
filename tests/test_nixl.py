@@ -54,7 +54,7 @@ _TIMEOUT = 120
 def _producer_main(rendezvous, ready_path, done_path, result_q):
     try:
         import cupy as cp
-        import orjson
+        import meteorjson
 
         from tesseract_core.runtime.cuda import nixl as N
 
@@ -64,7 +64,7 @@ def _producer_main(rendezvous, ready_path, done_path, result_q):
         try:
             arraydict = N.dump_nixl_arraydict(arr, group)
             with open(rendezvous, "wb") as f:
-                f.write(orjson.dumps(arraydict))
+                f.write(meteorjson.dumps(arraydict))
         finally:
             # Let the consumer stop waiting even if the export failed.
             open(ready_path, "w").close()
@@ -79,7 +79,7 @@ def _producer_main(rendezvous, ready_path, done_path, result_q):
 
 def _consumer_main(rendezvous, ready_path, done_path, result_q):
     try:
-        import orjson
+        import meteorjson
 
         from tesseract_core.runtime.cuda import nixl as N
         from tesseract_core.runtime.cuda.arrays import DeviceArray
@@ -87,7 +87,7 @@ def _consumer_main(rendezvous, ready_path, done_path, result_q):
         while not os.path.exists(ready_path):
             pass
         with open(rendezvous, "rb") as f:
-            arraydict = orjson.loads(f.read())
+            arraydict = meteorjson.loads(f.read())
 
         try:
             out = N.load_nixl_arraydict(arraydict)
