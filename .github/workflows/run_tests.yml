@@ -461,10 +461,11 @@ jobs:
             "jax[cuda${{ matrix.cuda.major }}]"
 
       # The nixl GPU transport tests skip without NIXL. Install the build for
-      # the matrix's CUDA major, whose wheel bundles UCX.
+      # the matrix's CUDA major, whose wheel bundles UCX. Capped below 1.6,
+      # which fails the container round trip in test_serve_nixl_roundtrip.
       - name: Install NIXL
         run: |
-          uv pip install "nixl-cu${{ matrix.cuda.major }}"
+          uv pip install "nixl-cu${{ matrix.cuda.major }}<1.6"
 
       - name: Show installed CUDA frameworks
         run: |

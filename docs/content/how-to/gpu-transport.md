@@ -361,7 +361,8 @@ uses `nixl` when the server offers it and the transfer check passes, and prefers
 NIXL is not a dependency of tesseract-core. Install it on both sides, in the
 client environment and in the Tesseract's requirements. NIXL ships one build per
 CUDA major version, `nixl-cu12` and `nixl-cu13`, and the runtime imports the one
-that matches the loaded CUDA runtime library (libcudart).
+that matches the loaded CUDA runtime library (libcudart). Tesseract has not
+been validated against NIXL 1.6 yet, so pin `<1.6` on both sides for now.
 
 NIXL's wheels depend on PyTorch, and to avoid mismatches you should manually
 install a PyTorch build for the same CUDA version as NIXL. For example, in
@@ -370,14 +371,14 @@ install a PyTorch build for the same CUDA version as NIXL. For example, in
 ```
 --extra-index-url https://download.pytorch.org/whl/cu126
 torch
-nixl-cu12
+nixl-cu12<1.6
 ```
 
 In a client environment, install PyTorch first:
 
 ```bash
 $ pip install torch --index-url https://download.pytorch.org/whl/cu126
-$ pip install nixl-cu12
+$ pip install "nixl-cu12<1.6"
 ```
 
 For CUDA 13, use the `cu130` index and `nixl-cu13`.

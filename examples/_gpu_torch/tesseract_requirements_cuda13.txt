@@ -6,4 +6,5 @@
 torch
 # NIXL for the nixl GPU transport tests. Its wheel depends on torch, which
 # the line above already satisfies with a build of the same CUDA major.
-nixl-cu13
+# Capped below 1.6 to match the client side; see run_tests.yml.
+nixl-cu13<1.6
