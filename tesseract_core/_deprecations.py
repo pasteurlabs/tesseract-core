@@ -70,6 +70,15 @@ TOMBSTONES: tuple[Tombstone, ...] = (
             "(venv_provision.py) and the two constants above. Update the tests, too."
         ),
     ),
+    Tombstone(
+        remove_after=date(2027, 5, 1),
+        what="meteorjson, a temporary orjson fork maintained only until 2027-05-31",
+        hint=(
+            "Move to a maintained JSON library: replace meteorjson in pyproject.toml "
+            "(both lists), runtime/file_interactions.py, sdk/tesseract.py and the "
+            "tests."
+        ),
+    ),
     # Example:
     # Tombstone(
     #     remove_after=date(2026, 12, 1),
