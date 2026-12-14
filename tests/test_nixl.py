@@ -295,14 +295,22 @@ def _client_main(url, client, barrier, result_q):
 
 
 @requires_nixl
+@pytest.mark.parametrize("ucx_tls", [None, "tcp,cuda_copy,self"], ids=["any", "tcp"])
 def test_concurrent_calls_over_nixl_from_several_clients(
-    free_port, serve_in_subprocess
+    free_port, serve_in_subprocess, monkeypatch, ucx_tls
 ):
     """Concurrent calls from several client processes each get their own exports back.
 
     Each client process has its own NIXL agent, so unlike the calls through one
     client above, the server's reads from them do not take turns.
+
+    With UCX limited to TCP, the processes cannot use CUDA IPC, as between a
+    container and its host or across hosts. A read over TCP then needs the
+    producer to answer it.
     """
+    if ucx_tls is not None:
+        # The server and the clients are new processes, which inherit it.
+        monkeypatch.setenv("UCX_TLS", ucx_tls)
     num_clients = 4
 
     with tempfile.TemporaryDirectory() as tmpdir:
