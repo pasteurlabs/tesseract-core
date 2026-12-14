@@ -101,8 +101,8 @@ Advice in this section is specific to the benchmarking scenario described above.
 | **Development and debugging**                                  | Use `Tesseract.from_tesseract_api` to call the Tesseract in-process, where a debugger works, or `Tesseract.from_source` to run it in its own environment, which behaves most like a container. See {doc}`/content/how-to/debugging`.                                                                                                          |
 | **Cheap operations on small data via HTTP**                    | HTTP overhead (~2.5ms) can dominate when computation is fast. Batch multiple inputs into a single request.                                                                                                                                                                                                                                    |
 | **Many cheap calls in sequence that can't be batched**         | Examples are MCMC samplers and other iterative methods where each call depends on the previous one. Batching is ruled out, so make each call cheap or drop the process boundary, as described in [the short version](#the-short-version) above.                                                                                               |
-| **Shell scripts and one-off runs**                             | Each `tesseract run` pays ~2s for container startup, and each `tesseract-runtime` call pays for importing the Tesseract's dependencies. For multiple calls, keep a Tesseract running with `tesseract-runtime serve`, or `tesseract serve` for an image.                                                                                       |
-| **Long-running operations on large datasets**                  | Use the CLI (`tesseract-runtime`, or `tesseract run` for an image) with `json+binref` encoding. Startup overhead, ~2s for a container, is negligible for multi-minute runs, and binref allows large arrays to be passed between Tesseracts without expensive copies.                                                                          |
+| **Shell scripts and one-off runs**                             | Each `tesseract run` pays ~2s for container startup, and each `tesseract from-source` call pays for importing the Tesseract's dependencies. For multiple calls, keep a Tesseract running with `tesseract from-source ... serve`, or `tesseract serve` for an image.                                                                           |
+| **Long-running operations on large datasets**                  | Use the CLI (`tesseract from-source`, or `tesseract run` for an image) with `json+binref` encoding. Startup overhead, ~2s for a container, is negligible for multi-minute runs, and binref allows large arrays to be passed between Tesseracts without expensive copies.                                                                      |
 | **Cheap operations on huge datasets**                          | Serialization and transfer will dominate. Try partitioning your workload so each Tesseract call does more compute per byte of I/O, or use binref to avoid redundant data copies between pipeline stages.                                                                                                                                      |
 
 ## Optimizing performance
@@ -151,7 +151,7 @@ for batch in batches:
 If you're running a script multiple times against the same Tesseract, consider keeping the Tesseract running and connecting via `Tesseract.from_url()`:
 
 ```python
-# Start once: TESSERACT_API_PATH=tesseract_api.py tesseract-runtime serve --port 8100
+# Start once: tesseract from-source . serve --port 8100
 # (or, for a built image: tesseract serve my-tesseract --port 8100)
 tesseract = Tesseract.from_url("http://localhost:8100")
 result = tesseract.apply(inputs)
@@ -199,10 +199,10 @@ with Tesseract.from_source(
     tess.apply(inputs)
 ```
 
-On the command line, pass `--profiling` to `tesseract-runtime` (or to `tesseract run` for an image):
+On the command line, pass `--profiling` to `tesseract from-source` (or to `tesseract run` for an image):
 
 ```bash
-$ tesseract-runtime --profiling apply '{"inputs": {...}}'
+$ tesseract from-source /path/to/tesseract --profiling apply '{"inputs": {...}}'
 ```
 
 See {ref}`profiling` in the debugging guide for more usage examples and how to interpret the output.

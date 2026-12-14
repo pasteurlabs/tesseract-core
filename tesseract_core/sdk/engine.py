@@ -864,6 +864,50 @@ def build_tesseract(
     return image
 
 
+def build_venv(src: str | Path, *, sync: bool = True, clear: bool = False) -> Path:
+    """Build a Tesseract's Python environment on this host, without Docker.
+
+    This is the environment :meth:`Tesseract.from_source
+    <tesseract_core.Tesseract.from_source>` runs a Tesseract in: the
+    Tesseract's requirements plus the Tesseract runtime, built from its
+    ``tesseract_config.yaml`` into ``.tesseract-venv`` next to its
+    ``tesseract_api.py``. An environment that is up to date is reused as it is.
+
+    Args:
+        src: The Tesseract's source directory, or the path to its
+            ``tesseract_api.py``.
+        sync: If False, never build: return the existing environment even if it
+            is out of date, and raise if there is none.
+        clear: If True, rebuild the environment from scratch even if it is up
+            to date.
+
+    Returns:
+        The path to the environment's Python interpreter. Pass it as
+        ``python_executable`` to :meth:`Tesseract.from_source
+        <tesseract_core.Tesseract.from_source>`, or find the environment's
+        ``tesseract-runtime`` next to it. Do not rely on its location
+        otherwise, as the layout of the environment directory may change.
+    """
+    from .venv_provision import resolve_python_executable
+
+    return resolve_python_executable(resolve_api_path(src), sync=sync, clear=clear)
+
+
+def resolve_api_path(src: str | Path) -> Path:
+    """Return the absolute path to a Tesseract's ``tesseract_api.py``.
+
+    Accepts the Tesseract's source directory or the path to the file itself.
+    """
+    path = Path(src).resolve()
+    if path.is_dir():
+        path = path / "tesseract_api.py"
+        if not path.is_file():
+            raise UserError(f"No tesseract_api.py found in {Path(src)}.")
+    elif not path.is_file():
+        raise UserError(f"Tesseract source path {Path(src)} does not exist.")
+    return path
+
+
 def teardown(
     container_ids: Collection[str] | None = None, tear_all: bool = False
 ) -> None:

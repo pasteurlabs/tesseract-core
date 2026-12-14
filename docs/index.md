@@ -226,8 +226,7 @@ with Tesseract.from_source("tesseract_api.py") as t:
 
 ```bash
 # Compare the VJP against finite differences
-$ TESSERACT_API_PATH=tesseract_api.py \
-    tesseract-runtime check-gradients \
+$ tesseract from-source . check-gradients \
     '{"inputs": {"x": [1.0, 2.0, 3.0]}}'
 ✅ Gradient check for vector_jacobian_product passed ✅
 

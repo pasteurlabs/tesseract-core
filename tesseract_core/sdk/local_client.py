@@ -25,9 +25,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NoReturn
 
 from .serving import (
     DEFAULT_STARTUP_TIMEOUT,
@@ -344,6 +345,67 @@ def _runtime_env(
     env["PYTHONUNBUFFERED"] = "1"
 
     return env
+
+
+def exec_runtime(
+    api_path: str | Path,
+    args: Sequence[str],
+    python_executable: str | Path,
+) -> NoReturn:
+    """Replace this process with ``tesseract-runtime <args>`` for a Tesseract.
+
+    The runtime runs on ``python_executable`` with the same environment
+    :func:`serve` gives it (``TESSERACT_API_PATH``, the config's ``env`` and
+    metadata, and none of this interpreter's import paths), and everything else
+    is up to ``args``. It is the command-line counterpart of :func:`serve`, for
+    one-off commands and foreground servers, so it does not pick ports, wait for
+    health, or keep track of the process.
+
+    On POSIX the process is replaced (``exec``), so the runtime is the process
+    the caller started, with nothing in between. In practice:
+
+    - Signals reach the runtime itself. Ctrl+C, ``kill $PID``, or a job
+      scheduler stopping the job stops the server cleanly. A wrapper process
+      would have to forward each signal, and if it were killed outright (by
+      ``kill -9`` or the OOM killer), the server would live on, holding its
+      port, as an orphan.
+    - The terminal is the runtime's. Output goes straight to it, and
+      ``breakpoint()`` in ``tesseract_api.py`` drops into pdb.
+    - The exit code is the runtime's, so scripts can rely on it.
+    - No second Python process, with the SDK loaded, sits in memory for as long
+      as a server runs.
+
+    Windows cannot replace a process, so there the runtime is a child whose exit
+    code becomes ours. A Ctrl+C in the console reaches the child directly, and we
+    wait for it to act on it. If we are killed outright, the child can outlive us.
+    """
+    api_path = Path(api_path).resolve()
+    python_executable = str(python_executable)
+    declared_environment, declared_config = declared_env_and_metadata(api_path)
+    env = _runtime_env(
+        api_path,
+        input_path=None,
+        output_path=None,
+        output_format=None,
+        runtime_config=declared_config,
+        environment=declared_environment,
+        foreign_interpreter=_is_foreign_interpreter(python_executable),
+    )
+    argv = [*_runtime_command(python_executable), *args]
+
+    if os.name == "posix":
+        # Anything buffered here would be lost, as exec does not flush.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execve(argv[0], argv, env)
+
+    process = subprocess.Popen(argv, env=env)
+    while True:
+        try:
+            sys.exit(process.wait())
+        except KeyboardInterrupt:
+            # The child got the same Ctrl+C and decides what to do with it.
+            continue
 
 
 def serve(

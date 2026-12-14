@@ -66,7 +66,7 @@ $ echo "export TESSERACT_DOCKER_EXECUTABLE=podman" >> ~/.bashrc
 
 ## Runtime installation
 
-The Tesseract Runtime is what serves a Tesseract's endpoints. `Tesseract.from_source` installs it into the Tesseract's own environment for you, so you only need it in your current environment to call `tesseract-runtime` directly, for example to {doc}`check gradients </content/how-to/check-gradients>`, debug, or deploy without containers (see {ref}`running-without-containers`). To install it:
+The Tesseract Runtime is what serves a Tesseract's endpoints. Tesseracts install it into their own environments, so you only need it in your current environment for features that run Tesseract code in your own Python process, such as `Tesseract.from_tesseract_api` and GPU array transports. To install it:
 
 ```bash
 $ pip install tesseract-core[runtime]
