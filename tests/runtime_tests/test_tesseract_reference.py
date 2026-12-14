@@ -4,7 +4,7 @@
 import json
 from typing import Any
 
-import orjson
+import meteorjson
 import pytest
 from pydantic import BaseModel, TypeAdapter
 from pydantic_core import PydanticSerializationError
@@ -145,7 +145,7 @@ def test_runtime_output_to_bytes():
     output = OutputSchema(target=ref)
 
     raw_bytes = output_to_bytes(output, "json")
-    parsed = orjson.loads(raw_bytes)
+    parsed = meteorjson.loads(raw_bytes)
 
     assert parsed == {"target": envelope}
 

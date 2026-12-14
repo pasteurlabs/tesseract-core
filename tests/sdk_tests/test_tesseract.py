@@ -9,8 +9,8 @@ from pathlib import Path
 from textwrap import dedent
 from unittest.mock import MagicMock, Mock
 
+import meteorjson
 import numpy as np
-import orjson
 import pybase64
 import pytest
 import requests
@@ -836,7 +836,7 @@ def test_in_process_gpu_transport_is_the_one_it_was_created_with(
 def test_HTTPClient_only_decodes_what_the_server_marks_as_an_array(mocker):
     """An output that has a "shape" of its own is not an encoded array."""
     mock_response = mocker.Mock()
-    mock_response.content = orjson.dumps(
+    mock_response.content = meteorjson.dumps(
         {
             "grid": {"shape": [2, 3], "spacing": 0.5},
             "values": {
@@ -885,7 +885,7 @@ def test_HTTPClient_run_tesseract(mocker, run_id):
     mocked_request.assert_called_with(
         method="POST",
         url="http://somehost/apply",
-        data=orjson.dumps({"inputs": {"a": 1}}),
+        data=meteorjson.dumps({"inputs": {"a": 1}}),
         params=expected_params,
     )
 
@@ -983,7 +983,7 @@ def test_HTTPClient_run_tesseract_raises_validation_error(mocker):
         ]
     }
     mock_response = mocker.Mock()
-    mock_response.content = orjson.dumps(error_detail)
+    mock_response.content = meteorjson.dumps(error_detail)
     mock_response.status_code = 422
 
     mocker.patch(
@@ -1778,7 +1778,7 @@ def test_http_client_binref_payload(tmp_path):
     )
     assert res == {"result": "ok"}
 
-    sent_body = orjson.loads(client._session.request.call_args[1]["data"])
+    sent_body = meteorjson.loads(client._session.request.call_args[1]["data"])
     assert sent_body["disk"]["data"]["encoding"] == "binref"
     bin_name = sent_body["disk"]["data"]["buffer"].split(":")[0]
     # Verify file was cleaned up after request
@@ -1893,8 +1893,8 @@ def _make_mock_response(status_code, json_data):
     resp = Mock(spec=requests.Response)
     resp.status_code = status_code
     resp.ok = status_code < 400
-    resp.content = orjson.dumps(json_data)
-    resp.text = orjson.dumps(json_data).decode()
+    resp.content = meteorjson.dumps(json_data)
+    resp.text = meteorjson.dumps(json_data).decode()
     return resp
 
 
@@ -1935,7 +1935,7 @@ class TestHTTPClientValidationErrors:
 
     @pytest.mark.parametrize(
         "body",
-        [b"<html>Unprocessable</html>", orjson.dumps({"detail": "bad input"})],
+        [b"<html>Unprocessable</html>", meteorjson.dumps({"detail": "bad input"})],
         ids=["not-json", "str-detail"],
     )
     def test_non_pydantic_422_is_reported(self, body):
