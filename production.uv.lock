@@ -12,9 +12,6 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 
-[manifest]
-excludes = ["orjson"]
-
 [[package]]
 name = "accessible-pygments"
 version = "0.0.5"

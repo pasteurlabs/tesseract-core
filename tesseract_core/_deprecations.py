@@ -76,7 +76,7 @@ TOMBSTONES: tuple[Tombstone, ...] = (
         hint=(
             "Move to a maintained JSON library: replace meteorjson in pyproject.toml "
             "(both lists), runtime/file_interactions.py, sdk/tesseract.py and the "
-            "tests, and revisit the orjson entry in [tool.uv] exclude-dependencies."
+            "tests."
         ),
     ),
     # Example:
