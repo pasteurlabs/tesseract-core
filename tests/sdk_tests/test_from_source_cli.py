@@ -45,12 +45,20 @@ def helloworld(tmp_path_factory) -> Path:
     return src
 
 
+# The runtime always writes UTF-8, but `text=True` alone decodes with the
+# locale's encoding, which on Windows before Python 3.15 is a code page such as
+# cp1252 that can't decode it. Our own CLI's output is in the locale's encoding,
+# so undecodable bytes are replaced rather than raised: the tests only look for
+# ASCII text.
+DECODE = {"encoding": "utf-8", "errors": "replace"}
+
+
 def tesseract(*args, **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["tesseract", *map(str, args)],
         capture_output=True,
         check=False,
-        text=True,
+        **DECODE,
         env={**os.environ, "TESSERACT_DOCKER_EXECUTABLE": NO_DOCKER},
         **kwargs,
     )
@@ -114,7 +122,7 @@ def test_from_source_exits_with_the_runtimes_exit_code(helloworld):
         ],
         capture_output=True,
         check=False,
-        text=True,
+        **DECODE,
         env={**os.environ, "TESSERACT_API_PATH": str(helloworld / "tesseract_api.py")},
     )
     assert runtime.returncode != 0
