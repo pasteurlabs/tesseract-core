@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.17.0] - 2026-12-10
+## [1.17.0] - 2026-12-14
 
 ### Features
 
@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - *(sdk)* Expose schema_tree's private fold as public schema_tree.fold (#958)
 - *(runtime)* Add tesseract-runtime apidoc command (#967)
 - *(runtime)* Accept global options after the command (#971)
+- *(sdk)* Add tesseract build-venv, and tesseract from-source as a shorthand for the Tesseract's runtime (#968)
 
 ### Bug Fixes
 
@@ -22,6 +23,8 @@ All notable changes to this project will be documented in this file.
 - *(runtime)* Report invalid inputs on the CLI as plain lines, not as a usage error (#975)
 - *(runtime)* Give specific, consistent input validation errors across CLI, HTTP and SDK (#977)
 - *(runtime)* Divide finite_difference_jvp by the applied step along the tangent (#965)
+- *(sdk)* Stop from_source Tesseracts outliving their parent on Windows (#966)
+- *(runtime)* Make the nixl transport work between a container and its host on NIXL 1.6 (#992)
 
 ### Documentation
 
