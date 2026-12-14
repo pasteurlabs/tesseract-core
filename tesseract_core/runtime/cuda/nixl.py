@@ -61,17 +61,25 @@ _INSTALL_DOCS_URL = (
 # Lazy NIXL agents
 # ---------------------------------------------------------------------------
 #
-# Each process has a main NIXL agent with a single UCX worker, which registers
+# Each process has an export agent with a single UCX worker, which registers
 # the arrays the process exports. Concurrent requests share it, so it is
 # created with strict thread synchronization, since by default NIXL
 # synchronizes nothing.
 #
-# Arrays read in parallel (see _read_spans) go through a second agent, with one
-# UCX worker per read. Every read connects to its producer afresh (see
-# _remote_agent), which takes longer the more workers the reading agent has, so
-# all other reads use the main agent.
+# Reads go through separate agents, so that no agent both exports and reads.
+# When two processes read from each other through agents that do both, UCX
+# shares one connection between them. Each process closes it after its read
+# (see _remote_agent), and NIXL 1.6 and later do so without telling the peer.
+# The peer's next read still succeeds over CUDA IPC, which needs nothing from
+# the producer, but fails over TCP (e.g. between a container and its host).
+#
+# Arrays read in parallel (see _read_spans) go through an agent with one UCX
+# worker per read. Every read connects to its producer afresh, which takes
+# longer the more workers the reading agent has, so all other reads use an agent
+# with a single worker.
 
-_MAIN_AGENT: Any = None
+_EXPORT_AGENT: Any = None
+_READ_AGENT: Any = None
 _PARALLEL_READ_AGENT: Any = None
 # Guards the lazily created state of this module.
 _INIT_LOCK = threading.Lock()
@@ -92,7 +100,7 @@ _PRODUCER_LOCKS: weakref.WeakValueDictionary[str, threading.Lock] = (
 )
 _PRODUCER_LOCKS_LOCK = threading.Lock()
 
-# The main agent's registrations of exported memory by (address, size, device),
+# The export agent's registrations of exported memory by (address, size, device),
 # and how many exports use each. Exports of the same memory share a registration,
 # since a consumer rejects metadata that describes one region with two different
 # keys (NIXL_ERR_NOT_ALLOWED), as happens when concurrent calls send one array.
@@ -101,7 +109,8 @@ _EXPORT_USERS: collections.Counter[tuple[int, int, int]] = collections.Counter()
 _EXPORTS_LOCK = threading.Lock()
 
 # Arrays of at least this many bytes are read in parallel (see _read_spans).
-# Smaller ones gain little from it and connect faster on the main agent.
+# Smaller ones gain little from it and connect faster on the single-worker
+# read agent.
 _PARALLEL_MIN_BYTES = 16 * 2**20
 
 # Seconds a consumer waits for a posted READ to complete, so that a stalled
@@ -182,13 +191,22 @@ def _create_nixl_agent(num_workers: int) -> Any:
     return agent
 
 
-def _get_main_agent() -> Any:
-    """Return this process's main NIXL agent, creating it on first use."""
-    global _MAIN_AGENT
+def _get_export_agent() -> Any:
+    """Return this process's NIXL agent for exports, creating it on first use."""
+    global _EXPORT_AGENT
     with _INIT_LOCK:
-        if _MAIN_AGENT is None:
-            _MAIN_AGENT = _create_nixl_agent(num_workers=1)
-        return _MAIN_AGENT
+        if _EXPORT_AGENT is None:
+            _EXPORT_AGENT = _create_nixl_agent(num_workers=1)
+        return _EXPORT_AGENT
+
+
+def _get_read_agent() -> Any:
+    """Return this process's NIXL agent for unsplit reads (see _read_spans), creating it on first use."""
+    global _READ_AGENT
+    with _INIT_LOCK:
+        if _READ_AGENT is None:
+            _READ_AGENT = _create_nixl_agent(num_workers=1)
+        return _READ_AGENT
 
 
 def _parallel_reads() -> int:
@@ -254,7 +272,7 @@ class NixlExportGroup:
         exports, self.exports = self.exports, []
         if not exports:
             return
-        agent = _get_main_agent()
+        agent = _get_export_agent()
         with _EXPORTS_LOCK:
             for key, _arr in exports:
                 _EXPORT_USERS[key] -= 1
@@ -280,7 +298,7 @@ def dump_nixl_arraydict(arr: Any, group: NixlExportGroup) -> ArrayDict:
         # and the consumer recreates it without a transfer.
         buffer = ":::"
     else:
-        agent = _get_main_agent()
+        agent = _get_export_agent()
         key = (info.data_ptr, info.nbytes, info.device)
         with _EXPORTS_LOCK:
             if key not in _EXPORTS:
@@ -358,7 +376,7 @@ def load_nixl_arraydict(val: ArrayDict) -> DeviceArray:
     remote_meta = pybase64.b64decode(meta_b64, validate=True)
 
     spans = _read_spans(nbytes)
-    agent = _get_parallel_read_agent() if len(spans) > 1 else _get_main_agent()
+    agent = _get_parallel_read_agent() if len(spans) > 1 else _get_read_agent()
     # The producer registered exactly these bytes. Its address and device ordinal
     # identify them to its own agent and need not mean anything in this process.
     remote_address, remote_device = int(address), int(remote_device)
