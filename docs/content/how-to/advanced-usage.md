@@ -246,4 +246,4 @@ Common HPC use cases for Tesseracts include:
 - Running an optimization workflow on a dedicated compute node
 - Distributing parameter scans across many cores
 
-This works without a container engine, using `tesseract from-source ... serve` (see {ref}`running-without-containers`). See our [HPC tutorial](https://si-tesseract.discourse.group/t/deploying-and-interacting-with-tesseracts-on-hpc-clusters-using-tesseract-runtime-serve/104) for a SLURM-based walkthrough covering both batch and interactive use.
+This works without a container engine, using `tesseract from-source ... serve` (see {ref}`running-without-containers`).
