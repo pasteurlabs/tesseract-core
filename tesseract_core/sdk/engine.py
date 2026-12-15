@@ -186,28 +186,15 @@ def stage_runtime_package(dest: Path) -> Path:
     `tesseract_core` is a namespace package wherever this is installed and
     importing `tesseract_core.runtime` does not drag in the SDK.
     """
-    from jinja2 import Template
-
-    from tesseract_core import __version__ as tesseract_version
-
     runtime_source_dir = get_runtime_dir()
     copytree(
         runtime_source_dir,
         dest / "tesseract_core" / "runtime",
         ignore=_ignore_pycache,
     )
-
-    # Copy meta files, rendering the Jinja templates among them.
     for metafile in (runtime_source_dir / "meta").glob("*"):
-        if metafile.suffix == ".jinja":
-            rendered = Template(metafile.read_text()).render(
-                runtime_dependencies=get_runtime_dependencies(),
-                version=tesseract_version,
-            )
-            (dest / metafile.stem).write_text(rendered)
-        else:
-            copy(metafile, dest)
-
+        copy(metafile, dest)
+    _write_pyproject(dest, include_sdk=False)
     return dest
 
 
@@ -234,20 +221,32 @@ def stage_core_package(dest: Path) -> Path:
     (dest / "tesseract_core" / "_version.py").write_text(
         f"__version__ = {tesseract_version!r}\n"
     )
+    _write_pyproject(dest, include_sdk=True)
+    return dest
 
-    dependencies = []
+
+def _write_pyproject(dest: Path, include_sdk: bool) -> None:
+    """Write the `pyproject.toml` of a package staged from this SDK.
+
+    It has this SDK's version and the dependencies of its runtime, as
+    dependencies of a runtime-only package, or as the `runtime` extra of the
+    whole package next to the SDK's own.
+    """
+    from tesseract_core import __version__ as tesseract_version
+
+    sdk_dependencies = []
     for req_str in requires("tesseract-core") or []:
         req = Requirement(req_str)
         if req.marker is None or "extra" not in str(req.marker):
-            dependencies.append(str(req))
+            sdk_dependencies.append(str(req))
 
-    pyproject = ENV.get_template("core_pyproject.toml.jinja").render(
+    pyproject = ENV.get_template("package_pyproject.toml.jinja").render(
+        include_sdk=include_sdk,
         version=tesseract_version,
-        dependencies=sorted(dependencies),
+        sdk_dependencies=sorted(sdk_dependencies),
         runtime_dependencies=get_runtime_dependencies(),
     )
     (dest / "pyproject.toml").write_text(pyproject)
-    return dest
 
 
 def declared_requirements_file(src_dir: Path, build_config: Any) -> Path | None:

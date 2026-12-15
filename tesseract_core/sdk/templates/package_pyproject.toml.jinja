@@ -1,11 +1,14 @@
+{#- The pyproject.toml of a package staged from this SDK: the whole `tesseract-core`
+    package if include_sdk, otherwise only the runtime, as `tesseract_runtime`. -#}
 [project]
-name = "tesseract-core"
+name = "{{ 'tesseract-core' if include_sdk else 'tesseract_runtime' }}"
 version = "{{ version }}"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
 
+{% if include_sdk -%}
 dependencies = [
-{%- for dep in dependencies %}
+{%- for dep in sdk_dependencies %}
     "{{ dep }}",
 {%- endfor %}
 ]
@@ -16,10 +19,19 @@ runtime = [
     "{{ dep }}",
 {%- endfor %}
 ]
+{%- else -%}
+dependencies = [
+{%- for dep in runtime_dependencies %}
+    "{{ dep }}",
+{%- endfor %}
+]
+{%- endif %}
 
 [project.scripts]
+{%- if include_sdk %}
 tesseract = "tesseract_core.sdk.cli:entrypoint"
 tesseract-core = "tesseract_core.sdk.cli:entrypoint"
+{%- endif %}
 tesseract-runtime = "tesseract_core.runtime.cli:main"
 
 [build-system]
