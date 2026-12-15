@@ -23,8 +23,33 @@ class InputSchema(BaseModel):
     greeter: TesseractReference[GreeterInputs, GreeterOutputs]
 
 
+# Takes and returns something other than the signature asks for
+MISMATCHING_API = """
+from pydantic import BaseModel
+
+
+class InputSchema(BaseModel):
+    a: float
+
+
+class OutputSchema(BaseModel):
+    b: float
+
+
+def apply(inputs):
+    return OutputSchema(b=inputs.a)
+"""
+
+
 def _reference(example: str) -> dict:
     return {"type": "api_path", "ref": str(EXAMPLES / example / "tesseract_api.py")}
+
+
+@pytest.fixture
+def mismatching(tmp_path) -> dict:
+    api = tmp_path / "tesseract_api.py"
+    api.write_text(MISMATCHING_API)
+    return {"type": "api_path", "ref": str(api)}
 
 
 def test_matching_reference_is_accepted_and_callable():
@@ -32,16 +57,16 @@ def test_matching_reference_is_accepted_and_callable():
     assert inputs.greeter.apply({"name": "Ada"}) == {"greeting": "Hello Ada!"}
 
 
-def test_mismatching_reference_is_rejected_with_reasons():
+def test_mismatching_reference_is_rejected_with_reasons(mismatching):
     with pytest.raises(ValidationError) as exc:
-        InputSchema(greeter=_reference("vectoradd"))
+        InputSchema(greeter=mismatching)
     message = str(exc.value)
     assert "inputs.name: provided, but not accepted" in message
     assert "outputs.greeting: required, but not provided" in message
 
 
-def test_reference_without_signature_is_not_checked():
+def test_reference_without_signature_is_not_checked(mismatching):
     class Unsigned(BaseModel):
         greeter: TesseractReference
 
-    Unsigned(greeter=_reference("vectoradd"))
+    Unsigned(greeter=mismatching)

@@ -1,10 +1,11 @@
 # Copyright 2025 Pasteur Labs. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import pytest
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, create_model
 
 from tesseract_core import Tesseract
 from tesseract_core.runtime import Array, Float32, Float64, Int32
@@ -201,3 +202,94 @@ def test_compatible_across_tesseracts(tmp_path):
     result = schema_tree.compatible(outputs, inputs)
     assert result.verdict == "incompatible"
     assert [issue.path for issue in result.issues] == ["samples"]
+
+
+def _field(annotation: Any, default: Any = ...) -> type[BaseModel]:
+    """A model with a single field ``x``."""
+    return create_model("M", x=(annotation, default))
+
+
+class OptionalY(BaseModel):
+    y: int = 0
+
+
+# (provided type of x, expected type of x, verdict)
+FIELD_CASES = [
+    # Literal values against scalar constraints
+    (Literal[1, 2], Annotated[int, Field(ge=1, le=2)], "compatible"),
+    (Literal[0, 2], Annotated[int, Field(gt=0)], "incompatible"),
+    (Literal[3], Annotated[float, Field(lt=3)], "incompatible"),
+    (Literal["ab"], Annotated[str, Field(min_length=3)], "incompatible"),
+    (Literal["ab"], Annotated[str, Field(pattern="^a")], "compatible"),
+    (Literal["ab"], Annotated[str, Field(pattern="^b")], "incompatible"),
+    (Literal["a"], int, "incompatible"),
+    (Literal[True], bool, "compatible"),
+    (Literal[1], bool, "incompatible"),
+    # Numeric bounds, inclusive and exclusive
+    (Annotated[int, Field(gt=0)], Annotated[int, Field(ge=0)], "compatible"),
+    (Annotated[int, Field(ge=0)], Annotated[int, Field(gt=0)], "incompatible"),
+    (Annotated[float, Field(le=1)], Annotated[float, Field(le=2)], "compatible"),
+    (Annotated[float, Field(le=3)], Annotated[float, Field(le=2)], "incompatible"),
+    (int, Annotated[int, Field(multiple_of=2)], "incompatible"),
+    (
+        Annotated[int, Field(multiple_of=4)],
+        Annotated[int, Field(multiple_of=2)],
+        "compatible",
+    ),
+    (
+        Annotated[float, Field(multiple_of=0.3)],
+        Annotated[float, Field(multiple_of=0.2)],
+        "unknown",
+    ),
+    # String lengths and formats
+    (
+        Annotated[str, Field(max_length=2)],
+        Annotated[str, Field(max_length=3)],
+        "compatible",
+    ),
+    (str, Annotated[str, Field(max_length=3)], "incompatible"),
+    (str, Path, "unknown"),
+    # Sequence lengths
+    (
+        Annotated[list[int], Field(min_length=2)],
+        Annotated[list[int], Field(min_length=1)],
+        "compatible",
+    ),
+    (list[int], Annotated[list[int], Field(min_length=1)], "incompatible"),
+    (list[int], tuple[int, int], "incompatible"),
+    (tuple[int], tuple[int, int], "incompatible"),
+    (tuple[int, int], list[float], "compatible"),
+    # Unions on either side
+    (int | str, int, "incompatible"),
+    (int, int | str, "compatible"),
+    (bytes, int | bool, "incompatible"),
+    (Any, int | str, "unknown"),
+    # Numbers and lists may or may not convert to an array; other values can't
+    (float, Array[(), Float64], "unknown"),
+    (list[float], Array[(None,), Float64], "unknown"),
+    (str, Array[(None,), Float64], "incompatible"),
+    (Array[..., Float64], Array[(3,), Float64], "incompatible"),
+    (Array[(3,), Float64], Array[(3, 1), Float64], "incompatible"),
+    (Array[(3,), None], Array[(3,), Float64], "incompatible"),
+    (Array[(3,), Float32], Array[..., None], "compatible"),
+    (Array[(3, 3), Float64], Array[(1, 3), Float64], "incompatible"),
+    (Literal[1.0, 2.0], Array[(), Float64], "unknown"),
+    # Different kinds altogether
+    (dict[str, int], list[int], "incompatible"),
+    (dict[str, int], dict[str, float], "compatible"),
+    (dict[str, str], Normal, "incompatible"),
+    # A dict's keys may include an optional field of the model
+    (dict[str, int], OptionalY, "compatible"),
+    (dict[str, str], OptionalY, "incompatible"),
+]
+
+
+@pytest.mark.parametrize("provided, expected, verdict", FIELD_CASES)
+def test_field_cases(provided, expected, verdict):
+    result = _check(_field(provided), _field(expected))
+    assert result.verdict == verdict, str(result)
+    # Every issue is located and explained
+    for issue in result.issues:
+        assert issue.path.startswith("x")
+        assert issue.message
+    assert str(result).startswith(verdict)

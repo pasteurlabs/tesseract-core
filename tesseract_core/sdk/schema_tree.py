@@ -1045,8 +1045,6 @@ def _describe(node: SchemaNode) -> str:
         return f"an array of {shape} and dtype {node.dtype or 'any'}"
     if isinstance(node, LiteralSchema):
         return "one of " + ", ".join(json.dumps(v) for v in node.values)
-    if isinstance(node, UnionSchema):
-        return "a union"
     if isinstance(node, ObjectSchema):
         return "an object"
     if isinstance(node, SequenceSchema):
