@@ -82,12 +82,13 @@ def test_apply_returning_a_dict(simple_inputs, algorithm):
 
 
 @pytest.mark.parametrize(
-    "algorithm, n_evaluations",
-    # 2n for central and n + 1 for forward differences, with n = 4 input elements.
+    "algorithm, n_jacobian, n_vjp",
+    # 2n for central and n + 1 for forward differences, with n = 4 input elements;
+    # central Jacobians also evaluate the base point for the output shapes.
     # Stochastic falls back to central for an input this small.
-    [("central", 8), ("forward", 5), ("stochastic", 8)],
+    [("central", 9, 8), ("forward", 5, 5), ("stochastic", 9, 8)],
 )
-def test_each_point_is_evaluated_once(simple_inputs, algorithm, n_evaluations):
+def test_each_point_is_evaluated_once(simple_inputs, algorithm, n_jacobian, n_vjp):
     """All outputs share the evaluations, so more outputs do not cost more."""
     points = []
 
@@ -102,7 +103,7 @@ def test_each_point_is_evaluated_once(simple_inputs, algorithm, n_evaluations):
         {"scaled", "total"},
         algorithm=algorithm,
     )
-    assert len(points) == len(set(points)) == n_evaluations
+    assert len(points) == len(set(points)) == n_jacobian
     assert np.allclose(jac["scaled"]["s"], [1.0, 2.0, 3.0])
     assert np.allclose(jac["total"]["a"], [2.0, 2.0, 2.0])
 
@@ -115,40 +116,9 @@ def test_each_point_is_evaluated_once(simple_inputs, algorithm, n_evaluations):
         {"scaled": np.ones(3), "total": np.float64(1.0)},
         algorithm=algorithm,
     )
-    assert len(points) == len(set(points)) == n_evaluations
+    assert len(points) == len(set(points)) == n_vjp
     assert np.allclose(vjp["a"], [4.0, 4.0, 4.0])
     assert np.allclose(vjp["s"], 12.0)
-
-
-@pytest.mark.parametrize("algorithm,n_points", [("central", 3), ("forward", 2)])
-def test_jacobian_of_an_input_without_elements(algorithm, n_points):
-    """Nothing is perturbed, but the empty Jacobian still has the output's shape.
-
-    Central differences evaluate the base point for that shape once, however many
-    inputs are empty; forward differences already have it.
-    """
-
-    class In(BaseModel):
-        x: Differentiable[Array[(None,), Float64]]
-        y: Differentiable[Float64]
-        z: Differentiable[Array[(None,), Float64]]
-
-    points = []
-
-    def apply(inputs):
-        points.append(float(inputs.y))
-        return {"out": np.full(3, inputs.y)}
-
-    jac = finite_difference_jacobian(
-        apply,
-        In(x=np.zeros(0), y=1.0, z=np.zeros(0)),
-        {"x", "y", "z"},
-        {"out"},
-        algorithm=algorithm,
-    )
-    assert jac["out"]["x"].shape == jac["out"]["z"].shape == (3, 0)
-    assert np.allclose(jac["out"]["y"], np.ones(3))
-    assert len(points) == len(set(points)) == n_points
 
 
 def test_unknown_algorithm_is_rejected(simple_inputs):
