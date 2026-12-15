@@ -293,3 +293,14 @@ def test_field_cases(provided, expected, verdict):
         assert issue.path.startswith("x")
         assert issue.message
     assert str(result).startswith(verdict)
+
+
+def test_a_field_that_may_be_missing_does_not_meet_a_required_one():
+    """A field with a default may be left out, as a Tesseract's outputs are."""
+    defaulted = _field(float, 0.0)
+    required = _field(float)
+    result = _check(defaulted, required)
+    assert [str(issue) for issue in result.issues] == [
+        "x: required, but may be missing"
+    ]
+    assert _check(required, defaulted).verdict == "compatible"

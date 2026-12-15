@@ -333,6 +333,8 @@ class ObjectSchema(SchemaNode):
         for key, want in self.properties.items():
             sub = _join(path, key)
             if key in provided.properties:
+                if key in self.required and key not in provided.required:
+                    issues.append(_incompatible(sub, "required, but may be missing"))
                 issues += _compare(provided.properties[key], want, sub)
             elif key in self.required:
                 issues.append(_incompatible(sub, "required, but not provided"))

@@ -70,3 +70,32 @@ def test_reference_without_signature_is_not_checked(mismatching):
         greeter: TesseractReference
 
     Unsigned(greeter=mismatching)
+
+
+def test_an_output_that_may_be_missing_must_be_optional_in_the_signature(tmp_path):
+    """A Tesseract leaves an output it didn't set out of its response.
+
+    So a signature can only rely on that output by giving it a default too.
+    """
+    api = tmp_path / "tesseract_api.py"
+    api.write_text(
+        "from pydantic import BaseModel\n"
+        "class InputSchema(BaseModel):\n"
+        "    name: str\n"
+        "class OutputSchema(BaseModel):\n"
+        "    greeting: str = 'Hello'\n"
+        "def apply(inputs):\n"
+        "    return OutputSchema()\n"
+    )
+    reference = {"type": "api_path", "ref": str(api)}
+
+    with pytest.raises(ValidationError, match=r"outputs\.greeting: required, but may"):
+        InputSchema(greeter=reference)
+
+    class MaybeGreeting(BaseModel):
+        greeting: str = "Hi"
+
+    class Lenient(BaseModel):
+        greeter: TesseractReference[GreeterInputs, MaybeGreeting]
+
+    Lenient(greeter=reference)
