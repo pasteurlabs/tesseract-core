@@ -36,6 +36,15 @@
 
 ## Generated endpoints
 
+Every Tesseract also gets these endpoints, without you writing them:
+
+- `health` reports whether the Tesseract is up.
+- `validate_<endpoint>` checks inputs without running the endpoint (see below).
+- `test` runs a regression test against one of your endpoints (see [](testing-a-tesseract)).
+- `check_gradients` compares your gradient endpoints against finite differences, if you implement any (see [](../how-to/check-gradients.md)).
+
+Over HTTP, `test` and `check_gradients` are only exposed when the Tesseract is [served in debug mode](../how-to/debugging.md).
+
 ### `validate_<endpoint>`
 
 Every endpoint that takes a payload (`apply`, and each optional endpoint the Tesseract implements) gets a `validate_<endpoint>` twin, such as `validate_apply` or `validate_jacobian`. It takes exactly the same payload, validates it exactly as the endpoint would and reports the same errors, but doesn't run the endpoint. A valid payload returns nothing.
