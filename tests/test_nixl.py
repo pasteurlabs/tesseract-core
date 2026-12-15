@@ -54,7 +54,7 @@ _TIMEOUT = 120
 def _producer_main(rendezvous, ready_path, done_path, result_q):
     try:
         import cupy as cp
-        import orjson
+        import meteorjson
 
         from tesseract_core.runtime.cuda import nixl as N
 
@@ -64,7 +64,7 @@ def _producer_main(rendezvous, ready_path, done_path, result_q):
         try:
             arraydict = N.dump_nixl_arraydict(arr, group)
             with open(rendezvous, "wb") as f:
-                f.write(orjson.dumps(arraydict))
+                f.write(meteorjson.dumps(arraydict))
         finally:
             # Let the consumer stop waiting even if the export failed.
             open(ready_path, "w").close()
@@ -79,7 +79,7 @@ def _producer_main(rendezvous, ready_path, done_path, result_q):
 
 def _consumer_main(rendezvous, ready_path, done_path, result_q):
     try:
-        import orjson
+        import meteorjson
 
         from tesseract_core.runtime.cuda import nixl as N
         from tesseract_core.runtime.cuda.arrays import DeviceArray
@@ -87,7 +87,7 @@ def _consumer_main(rendezvous, ready_path, done_path, result_q):
         while not os.path.exists(ready_path):
             pass
         with open(rendezvous, "rb") as f:
-            arraydict = orjson.loads(f.read())
+            arraydict = meteorjson.loads(f.read())
 
         try:
             out = N.load_nixl_arraydict(arraydict)
@@ -295,14 +295,22 @@ def _client_main(url, client, barrier, result_q):
 
 
 @requires_nixl
+@pytest.mark.parametrize("ucx_tls", [None, "tcp,cuda_copy,self"], ids=["any", "tcp"])
 def test_concurrent_calls_over_nixl_from_several_clients(
-    free_port, serve_in_subprocess
+    free_port, serve_in_subprocess, monkeypatch, ucx_tls
 ):
     """Concurrent calls from several client processes each get their own exports back.
 
     Each client process has its own NIXL agent, so unlike the calls through one
     client above, the server's reads from them do not take turns.
+
+    With UCX limited to TCP, the processes cannot use CUDA IPC, as between a
+    container and its host or across hosts. A read over TCP then needs the
+    producer to answer it.
     """
+    if ucx_tls is not None:
+        # The server and the clients are new processes, which inherit it.
+        monkeypatch.setenv("UCX_TLS", ucx_tls)
     num_clients = 4
 
     with tempfile.TemporaryDirectory() as tmpdir:

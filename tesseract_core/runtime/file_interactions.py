@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, get_args
 
 import fsspec
-import orjson
+import meteorjson
 from pydantic import TypeAdapter
 
 PathLike = str | Path
@@ -135,11 +135,11 @@ def output_to_bytes(
     # Two-phase serialization to bypass serde_json's slow UTF-8 scanning
     # on large base64 strings (https://github.com/pydantic/pydantic/issues/12911).
     # Phase 1: run Pydantic serializers (encode_array, etc.) -> plain Python dict.
-    # Phase 2: orjson serializes the dict to JSON bytes (~4x faster than serde_json).
+    # Phase 2: meteorjson serializes the dict to JSON bytes (~4x faster than serde_json).
     python_dict = ObjSchema.dump_python(
         obj, mode="json", context=context, exclude_unset=True
     )
-    return orjson.dumps(python_dict)
+    return meteorjson.dumps(python_dict)
 
 
 def read_from_path(path: PathLike, offset: int = 0, length: int = -1) -> bytes:

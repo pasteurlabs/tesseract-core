@@ -23,8 +23,8 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 from urllib.parse import urlparse, urlunparse
 
+import meteorjson
 import numpy as np
-import orjson
 import pybase64
 import requests
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -1907,7 +1907,7 @@ class HTTPClient:
             response = self._send(
                 f"{self.url}/check_gpu_transport",
                 "POST",
-                orjson.dumps(request),
+                meteorjson.dumps(request),
                 {},
             )
         finally:
@@ -2053,7 +2053,11 @@ class HTTPClient:
         ) as encoded_payload:
             try:
                 response = self._send(
-                    url, method, orjson.dumps(encoded_payload), params, headers or None
+                    url,
+                    method,
+                    meteorjson.dumps(encoded_payload),
+                    params,
+                    headers or None,
                 )
             except Exception:
                 # The server never saw them, so name them again next time.
