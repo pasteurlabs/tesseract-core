@@ -6,11 +6,20 @@ import json
 import re
 from collections.abc import Iterable
 from copy import deepcopy
-from typing import Annotated
+from typing import Annotated, Literal
 
 import numpy as np
 import pytest
-from pydantic import BaseModel, ConfigDict, Field, RootModel, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    RootModel,
+    Tag,
+    ValidationError,
+    create_model,
+)
 
 from tesseract_core.runtime import Array, Differentiable, Float32, Float64, Int64, UInt8
 from tesseract_core.runtime.core import load_module_from_path
@@ -1569,3 +1578,74 @@ def test_containers_left_without_fields_are_dropped():
         _strip_arrays,
     )
     assert Stripped.model_fields["outer"].annotation._fields == ("n",)
+
+
+class _Normal(BaseModel):
+    kind: Literal["normal"] = "normal"
+    mean: float
+
+
+class _Uniform(BaseModel):
+    kind: Literal["uniform"] = "uniform"
+    low: float
+
+
+def _tag_kind(value):
+    return value.get("kind") if isinstance(value, dict) else value.kind
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        Annotated[_Normal | _Uniform, Field(discriminator="kind")],
+        Annotated[_Normal | _Uniform, Discriminator("kind")],
+        Annotated[_Normal | _Uniform, Field(discriminator="kind")] | None,
+        dict[str, Annotated[_Normal | _Uniform, Field(discriminator="kind")]],
+    ],
+)
+def test_a_defaulted_discriminator_is_required_in_the_schema(annotation):
+    # Pydantic rejects a union member without its tag, so the schema must require it
+    Model = create_model("Model", d=(annotation, ...))
+    schema = apply_function_to_model_tree(Model, lambda x, _: x).model_json_schema()
+    for name in ("_Normal", "_Uniform"):
+        assert schema["$defs"][name]["required"][0] == "kind"
+
+
+def test_a_discriminator_set_on_the_field_is_required_in_the_schema():
+    class Model(BaseModel):
+        d: _Normal | _Uniform = Field(discriminator="kind")
+
+    schema = apply_function_to_model_tree(Model, lambda x, _: x).model_json_schema()
+    for name in ("_Normal", "_Uniform"):
+        assert "kind" in schema["$defs"][name]["required"]
+
+
+def test_a_model_used_outside_a_union_keeps_its_tag_optional():
+    class Model(BaseModel):
+        d: _Normal | _Uniform = Field(discriminator="kind")
+        n: _Normal
+
+    NewModel = apply_function_to_model_tree(Model, lambda x, _: x)
+    schema = NewModel.model_json_schema()
+    required = {
+        name: d["required"]
+        for name, d in schema["$defs"].items()
+        if "mean" in d.get("properties", {})
+    }
+    assert sorted(map(tuple, required.values())) == [("kind", "mean"), ("mean",)]
+    # Validation is unchanged: the tag is needed in the union only
+    NewModel.model_validate({"d": {"kind": "normal", "mean": 0}, "n": {"mean": 0}})
+    with pytest.raises(ValidationError):
+        NewModel.model_validate({"d": {"mean": 0}, "n": {"mean": 0}})
+
+
+def test_a_callable_discriminator_leaves_the_schema_alone():
+    class Model(BaseModel):
+        d: Annotated[
+            Annotated[_Normal, Tag("normal")] | Annotated[_Uniform, Tag("uniform")],
+            Discriminator(_tag_kind),
+        ]
+
+    schema = apply_function_to_model_tree(Model, lambda x, _: x).model_json_schema()
+    for name in ("_Normal", "_Uniform"):
+        assert "kind" not in schema["$defs"][name]["required"]
