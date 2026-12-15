@@ -122,7 +122,8 @@ def test_tesseractreference_endtoend(
     docker = config.docker_executable
 
     # tesseractreference requires tesseract_core, which the build replaces with
-    # the SDK that built it, so it matches the runtime
+    # the whole package (SDK and runtime) of the SDK that built it, instead of
+    # installing the separate runtime package
     result = subprocess.run(
         [
             *docker,
@@ -133,13 +134,16 @@ def test_tesseractreference_endtoend(
             tesseractreference_img_name,
             "-I",
             "-c",
-            "import importlib.metadata as m; print(m.version('tesseract-core'))",
+            (
+                "import importlib.metadata as m; print(m.version('tesseract-core')); "
+                "print([d.name for d in m.distributions() if d.name == 'tesseract_runtime'])"
+            ),
         ],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert result.stdout.strip() == tesseract_core.__version__
+    assert result.stdout.split() == [tesseract_core.__version__, "[]"]
 
     # Create Docker network
 

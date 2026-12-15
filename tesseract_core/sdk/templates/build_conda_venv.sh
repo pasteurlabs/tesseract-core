@@ -10,10 +10,12 @@ set -e  # Exit immediately if a command exits with a non-zero status
 source setup_host_credentials.sh
 
 conda env create --file tesseract_environment.yaml -p /python-env --quiet
-# If the environment pulled in `tesseract-core` (the SDK), replace it with the SDK
-# that is building this image, so it matches the runtime installed below.
+# Install the runtime of the SDK building this image. If the environment pulled in
+# `tesseract-core` (which includes the runtime), replace it with the whole package
+# of the SDK building this image instead, so the SDK matches the runtime.
 if conda run -p /python-env pip show --quiet tesseract-core > /dev/null 2>&1; then
     conda run -p /python-env pip uninstall --yes tesseract-core
-    conda run -p /python-env pip install ./tesseract_sdk
+    conda run -p /python-env pip install "./tesseract_core_package[runtime]"
+else
+    conda run -p /python-env pip install ./tesseract_runtime
 fi
-conda run -p /python-env pip install ./tesseract_runtime

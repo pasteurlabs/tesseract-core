@@ -301,36 +301,6 @@ def _warn_about_default_python() -> None:
     )
 
 
-def _ensure_runtime(
-    python_executable: Path,
-    installer: Sequence[Any] | None = None,
-    env: dict[str, str] | None = None,
-) -> None:
-    """Install the runtime, staged from this SDK's source as in a container build."""
-    from .engine import stage_runtime_package
-
-    what = "Installing the Tesseract runtime"
-    with tempfile.TemporaryDirectory() as scratch:
-        staged = stage_runtime_package(Path(scratch) / "tesseract_runtime")
-        if installer is not None:
-            # pip compiles bytecode by default; uv has to be asked.
-            _run([*installer, "install", staged], what, env=env)
-        else:
-            _run(
-                [
-                    *_uv(),
-                    "pip",
-                    "install",
-                    "--compile-bytecode",
-                    "--python",
-                    python_executable,
-                    staged,
-                ],
-                what,
-                env=env,
-            )
-
-
 def _has_sdk(python_executable: Path, env: dict[str, str] | None = None) -> bool:
     """Whether the environment's requirements installed `tesseract-core`."""
     try:
@@ -349,38 +319,48 @@ def _has_sdk(python_executable: Path, env: dict[str, str] | None = None) -> bool
     return True
 
 
-def _replace_sdk(
+def _ensure_runtime(
     python_executable: Path,
     installer: Sequence[Any] | None = None,
     env: dict[str, str] | None = None,
 ) -> None:
-    """Replace a `tesseract-core` the requirements installed with this SDK.
+    """Install the runtime, staged from this SDK's source as in a container build.
 
-    As in a container build, so the SDK in the environment matches the runtime
-    `_ensure_runtime` installs next.
+    If the requirements installed `tesseract-core`, which includes a runtime, it
+    is replaced by this whole package instead, so the SDK matches the runtime.
     """
-    if not _has_sdk(python_executable, env):
-        return
-    from .engine import stage_sdk_package
+    from .engine import stage_core_package, stage_runtime_package
 
-    what = "Installing this Tesseract SDK in place of the one in the requirements"
+    replace_sdk = _has_sdk(python_executable, env)
+    if replace_sdk:
+        what = "Installing this Tesseract SDK and runtime in place of tesseract-core"
+    else:
+        what = "Installing the Tesseract runtime"
     with tempfile.TemporaryDirectory() as scratch:
-        staged = stage_sdk_package(Path(scratch) / "tesseract_sdk")
-        if installer is not None:
-            _run([*installer, "uninstall", "--yes", "tesseract-core"], what, env=env)
-            _run([*installer, "install", staged], what, env=env)
+        if replace_sdk:
+            staged = stage_core_package(Path(scratch) / "tesseract_core_package")
+            target = f"{staged}[runtime]"
         else:
+            target = stage_runtime_package(Path(scratch) / "tesseract_runtime")
+        if installer is not None:
+            if replace_sdk:
+                _run(
+                    [*installer, "uninstall", "--yes", "tesseract-core"], what, env=env
+                )
+            # pip compiles bytecode by default; uv has to be asked.
+            _run([*installer, "install", target], what, env=env)
+        else:
+            reinstall = ["--reinstall-package", "tesseract-core"] if replace_sdk else []
             _run(
                 [
                     *_uv(),
                     "pip",
                     "install",
                     "--compile-bytecode",
-                    "--reinstall-package",
-                    "tesseract-core",
+                    *reinstall,
                     "--python",
                     python_executable,
-                    staged,
+                    target,
                 ],
                 what,
                 env=env,
@@ -468,7 +448,6 @@ def _build_pip_venv(
                     "Installing local requirements as editable",
                     env=env,
                 )
-    _replace_sdk(python_executable, env=env)
     _ensure_runtime(python_executable, env=env)
     return python_executable
 
@@ -503,7 +482,6 @@ def _build_conda_env(
 
     # Not uv, which cannot see all conda-installed packages and would
     # reinstall them from PyPI.
-    _replace_sdk(python_executable, installer=[python_executable, "-m", "pip"], env=env)
     _ensure_runtime(
         python_executable, installer=[python_executable, "-m", "pip"], env=env
     )

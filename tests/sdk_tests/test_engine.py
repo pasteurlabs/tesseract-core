@@ -39,11 +39,12 @@ def test_prepare_build_context(tmp_path_factory):
     engine.prepare_build_context(src_dir, build_dir, default_config)
     assert (build_dir / "__tesseract_source__" / "foo").exists()
     assert (build_dir / "__tesseract_runtime__").exists()
-    # The SDK is staged without the runtime, which comes from __tesseract_runtime__
-    sdk = build_dir / "__tesseract_sdk__"
-    assert (sdk / "pyproject.toml").exists()
-    assert (sdk / "tesseract_core" / "sdk").is_dir()
-    assert not (sdk / "tesseract_core" / "runtime").exists()
+    # The whole package, installed instead of the runtime when the requirements
+    # pull in tesseract-core
+    core = build_dir / "__tesseract_core__"
+    assert (core / "pyproject.toml").exists()
+    assert (core / "tesseract_core" / "sdk").is_dir()
+    assert (core / "tesseract_core" / "runtime").is_dir()
     assert (build_dir / "Dockerfile").exists()
 
 

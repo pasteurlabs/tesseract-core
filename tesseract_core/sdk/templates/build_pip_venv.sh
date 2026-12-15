@@ -28,14 +28,14 @@ source setup_host_credentials.sh
 # dispatches on the file format, so the same command handles both.
 uv -v pip install --compile-bytecode -r "${TESSERACT_REQUIREMENTS_FILE:-tesseract_requirements.txt}"
 
-# If the requirements pulled in `tesseract-core` (the SDK), replace it with the SDK
-# that is building this image, so it matches the runtime installed below.
-# Reinstalling also removes the runtime that came with the replaced version.
+# Install the runtime of the SDK building this image. If the requirements pulled in
+# `tesseract-core` (which includes the runtime), replace it with the whole package
+# of the SDK building this image instead, so the SDK matches the runtime.
 if python -I -c "import importlib.metadata as m; m.version('tesseract-core')" > /dev/null 2>&1; then
-    uv -v pip install --compile-bytecode --reinstall-package tesseract-core ./tesseract_sdk
+    uv -v pip install --compile-bytecode --reinstall-package tesseract-core "./tesseract_core_package[runtime]"
+else
+    uv -v pip install --compile-bytecode ./tesseract_runtime
 fi
-
-uv -v pip install --compile-bytecode ./tesseract_runtime
 
 # Install pip itself into the virtual environment for use by any custom build steps
 uv pip install pip
