@@ -145,6 +145,11 @@ def test_Tesseract_from_tesseract_api(dummy_tesseract_location, dummy_tesseract_
         "abstract_eval",
         "check_gradients",
         "test",
+        "validate_apply",
+        "validate_jacobian",
+        "validate_jacobian_vector_product",
+        "validate_vector_jacobian_product",
+        "validate_abstract_eval",
     }
 
     t = Tesseract.from_tesseract_api(dummy_tesseract_location / "tesseract_api.py")
@@ -2268,3 +2273,29 @@ def test_export_names_are_sent_again_after_a_failed_request():
         "id1",
         "id1",
     ]
+
+
+def test_validate_mirrors_the_endpoint(dummy_tesseract_location):
+    t = Tesseract.from_tesseract_api(dummy_tesseract_location / "tesseract_api.py")
+    inputs = {"a": np.ones(3), "b": np.ones(3), "s": 1.0}
+
+    assert t.validate("apply", inputs=inputs) is None
+    assert (
+        t.validate("jacobian", inputs=inputs, jac_inputs=["a"], jac_outputs=["result"])
+        is None
+    )
+    abstract = {
+        "a": {"dtype": "float64", "shape": [3]},
+        "b": {"dtype": "float64", "shape": [3]},
+    }
+    assert t.validate("abstract_eval", abstract_inputs=abstract) is None
+
+    invalid = {**inputs, "s": "not a number"}
+    with pytest.raises(ValidationError) as expected:
+        t.apply(invalid)
+    with pytest.raises(ValidationError) as raised:
+        t.validate("apply", inputs=invalid)
+    assert raised.value.errors() == expected.value.errors()
+
+    with pytest.raises(NotImplementedError):
+        t.validate("health")
