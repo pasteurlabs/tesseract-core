@@ -27,7 +27,6 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
-    Discriminator,
     Field,
     RootModel,
     TypeAdapter,
@@ -39,12 +38,7 @@ from pydantic import (
 )
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 from pydantic.dataclasses import is_pydantic_dataclass
-from pydantic.fields import FieldInfo
-from pydantic_core import (
-    PydanticCustomError,
-    PydanticSerializationError,
-    PydanticUndefined,
-)
+from pydantic_core import PydanticCustomError, PydanticSerializationError
 from typing_extensions import NotRequired, Required, is_typeddict
 from typing_extensions import TypedDict as ExtTypedDict
 
@@ -240,13 +234,6 @@ def _wrap_default_factory(
     return wrapped
 
 
-def _tag_name(discriminator: Any) -> str | None:
-    """The field a discriminated union is tagged by, or None for a callable discriminator."""
-    if isinstance(discriminator, Discriminator):
-        discriminator = discriminator.discriminator
-    return discriminator if isinstance(discriminator, str) else None
-
-
 def apply_function_to_model_tree(
     Schema: type[BaseModel],
     func: Callable[[type, tuple], type],
@@ -277,11 +264,6 @@ def apply_function_to_model_tree(
 
     The path to the field "a" would be ["a"], and the path to the int type would be
     ["a", SEQ_INDEX_SENTINEL, DICT_INDEX_SENTINEL].
-
-    Pydantic rejects a member of a discriminated union that lacks its tag, even when
-    the tag has a default, but leaves a defaulted tag out of the JSON schema's
-    ``required``. So copies of models made inside a discriminated union get their tag
-    field marked as required, which makes the schema match what is validated.
     """
     if default_model_config is None:
         default_model_config = {}
@@ -289,10 +271,7 @@ def apply_function_to_model_tree(
     seen_models = set()
     seen_containers = set()
 
-    def _recurse_over_model_tree(
-        treeobj: Any, path: list[str], tags: frozenset[str] = frozenset()
-    ) -> Any:
-        # tags: the tag fields of the discriminated unions this object is a member of
+    def _recurse_over_model_tree(treeobj: Any, path: list[str]) -> Any:
         # Get the origin type of the annotation, e.g. List for List[int]
         origin_type = get_origin(treeobj)
         deprecated_types = ["List", "Dict", "Set", "FrozenSet", "Tuple"]
@@ -321,8 +300,7 @@ def apply_function_to_model_tree(
                     field_type = _construct_annotated(field_type, field.metadata)
 
                 field_path = [*path, field_name]
-                field_tags = frozenset(filter(None, [_tag_name(field.discriminator)]))
-                new_type = _recurse_over_model_tree(field_type, field_path, field_tags)
+                new_type = _recurse_over_model_tree(field_type, field_path)
                 if new_type is None:
                     continue
 
@@ -339,9 +317,6 @@ def apply_function_to_model_tree(
                         )
                     else:
                         new_field.default = convert(field.default)
-                if field_name in tags:
-                    new_field.default = PydanticUndefined
-                    new_field.default_factory = None
 
                 new_fields[field_name] = (new_type, new_field)
 
@@ -399,11 +374,7 @@ def apply_function_to_model_tree(
 
             # Recurse into Annotated[inner_type, *other_meta] and re-attach current_meta to the result
             inner_type = _construct_annotated(inner_type, other_meta)
-            if isinstance(current_meta, FieldInfo | Discriminator):
-                tag = _tag_name(current_meta.discriminator)
-                if tag is not None:
-                    tags = tags | {tag}
-            new_type = _recurse_over_model_tree(inner_type, path, tags)
+            new_type = _recurse_over_model_tree(inner_type, path)
 
             if new_type is None:
                 return None
@@ -413,7 +384,7 @@ def apply_function_to_model_tree(
         elif any(origin_type is t for t in UNION_TYPES):
             # Recurse into Union and Optional (which is a subclass of Union)
             args = get_args(treeobj)
-            newargs = [_recurse_over_model_tree(arg, path, tags) for arg in args]
+            newargs = [_recurse_over_model_tree(arg, path) for arg in args]
             newargs = [arg for arg in newargs if arg is not None]
             if not newargs:
                 return None
