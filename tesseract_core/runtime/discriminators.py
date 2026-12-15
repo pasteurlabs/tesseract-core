@@ -11,6 +11,7 @@ the models (and so validation) alone.
 
 import copy
 from collections import defaultdict
+from collections.abc import Iterator
 from typing import Any
 
 # Keys whose value maps names to schemas, rather than being a schema itself
@@ -32,8 +33,36 @@ def _is_union(node: dict) -> bool:
     )
 
 
+def _schemas(node: Any, key: str | None = None) -> Iterator[tuple[dict, bool]]:
+    """Every schema in `node`, each with whether it is a union's reference to a member.
+
+    Skips data (defaults, examples, ...), and searches the values of maps from
+    names to schemas, such as ``properties``, whatever their names.
+    """
+    if isinstance(node, list):
+        for item in node:
+            yield from _schemas(item)
+    elif isinstance(node, dict):
+        if key in _SCHEMA_MAPS:
+            for value in node.values():
+                yield from _schemas(value)
+            return
+        yield node, False
+        for k, value in node.items():
+            if k in _DATA or k == "discriminator":
+                continue
+            if k == "oneOf" and _is_union(node):
+                for member in value:
+                    if "$ref" in member:
+                        yield member, True
+                    else:
+                        yield from _schemas(member)
+            else:
+                yield from _schemas(value, k)
+
+
 def require_discriminator_tags(schema: dict) -> dict:
-    """Add the tag of each discriminated union to its members' ``required``, in place.
+    """Return `schema` with the tag of each discriminated union required in its members.
 
     A definition that is also used outside a discriminated union, or in unions
     with different tags, keeps its tag optional there: the union gets a copy of
@@ -41,37 +70,17 @@ def require_discriminator_tags(schema: dict) -> dict:
     for each tag if there are several).
 
     Takes a JSON schema with ``$defs`` or an OpenAPI schema with
-    ``components/schemas``. Returns the same schema.
+    ``components/schemas``, and leaves it unchanged.
     """
+    schema = copy.deepcopy(schema)
     definitions, prefix = _definitions(schema)
-    unions = []
-    used_elsewhere = set()
-
-    def walk(node: Any, key: str | None = None) -> None:
-        if isinstance(node, list):
-            for item in node:
-                walk(item)
-        elif isinstance(node, dict):
-            if key in _SCHEMA_MAPS:
-                for value in node.values():
-                    walk(value)
-                return
-            ref = node.get("$ref")
-            if isinstance(ref, str) and ref.startswith(prefix):
-                used_elsewhere.add(ref.removeprefix(prefix))
-            is_union = _is_union(node)
-            if is_union:
-                unions.append(node)
-            for k, value in node.items():
-                if k in _DATA or k == "discriminator":
-                    continue
-                if k == "oneOf" and is_union:
-                    # Members referenced by the union don't count as used elsewhere
-                    walk([m for m in value if "$ref" not in m])
-                else:
-                    walk(value, k)
-
-    walk(schema)
+    nodes = list(_schemas(schema))
+    unions = [node for node, is_member in nodes if not is_member and _is_union(node)]
+    used_elsewhere = {
+        node["$ref"].removeprefix(prefix)
+        for node, is_member in nodes
+        if not is_member and str(node.get("$ref", "")).startswith(prefix)
+    }
 
     # Which tags each referenced definition needs, from the unions it is in
     tags = defaultdict(set)

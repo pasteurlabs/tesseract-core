@@ -194,6 +194,13 @@ def test_inline_members_require_their_tag():
     assert require_discriminator_tags(schema)["oneOf"][0]["required"] == ["kind"]
 
 
+def test_the_given_schema_is_left_unchanged():
+    before = TypeAdapter(Mixed).json_schema()
+    given = copy.deepcopy(before)
+    require_discriminator_tags(given)
+    assert given == before
+
+
 def test_fixing_twice_changes_nothing():
     once = _schema(Mixed)
     assert require_discriminator_tags(copy.deepcopy(once)) == once

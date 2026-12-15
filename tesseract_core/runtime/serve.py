@@ -310,9 +310,9 @@ def create_rest_api(api_module: ModuleType) -> FastAPI:
     def openapi_with_encodings() -> dict:
         # Advertise what the Accept header can negotiate, so clients can discover
         # it without knowing how this server was configured.
-        schema = generate_openapi()
-        # Pydantic leaves defaulted tags out of `required`, though it rejects their absence
-        require_discriminator_tags(schema)
+        # Pydantic leaves defaulted tags out of `required`, though it rejects their
+        # absence. Fixing a copy also leaves FastAPI's cached schema alone.
+        schema = require_discriminator_tags(generate_openapi())
         schema["x-supported-output-formats"] = list(available_formats())
         schema["x-supported-gpu-transports"] = list(available_gpu_transports())
         schema["x-supported-compressions"] = list(available_compressions())
