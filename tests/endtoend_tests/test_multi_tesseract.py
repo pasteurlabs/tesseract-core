@@ -10,6 +10,7 @@ import subprocess
 
 from common import build_tesseract, image_exists
 
+import tesseract_core
 from tesseract_core.sdk.cli import app
 from tesseract_core.sdk.config import get_config
 
@@ -117,9 +118,30 @@ def test_tesseractreference_endtoend(
 
     tesseractreference_img_name, helloworld_img_name = img_names
 
-    # Create Docker network
     config = get_config()
     docker = config.docker_executable
+
+    # tesseractreference requires tesseract_core, which the build replaces with
+    # the SDK that built it, so it matches the runtime
+    result = subprocess.run(
+        [
+            *docker,
+            "run",
+            "--rm",
+            "--entrypoint",
+            "/python-env/bin/python",
+            tesseractreference_img_name,
+            "-I",
+            "-c",
+            "import importlib.metadata as m; print(m.version('tesseract-core'))",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == tesseract_core.__version__
+
+    # Create Docker network
 
     result = subprocess.run(
         [*docker, "network", "create", dummy_network_name],

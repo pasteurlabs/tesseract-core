@@ -28,11 +28,11 @@ source setup_host_credentials.sh
 # dispatches on the file format, so the same command handles both.
 uv -v pip install --compile-bytecode -r "${TESSERACT_REQUIREMENTS_FILE:-tesseract_requirements.txt}"
 
-# HACK: If `tesseract_core` is part of tesseract_requirements.txt, it may install an incompatible version
-# of the runtime from PyPI. We remove the runtime folder and install the local version instead.
-runtime_path=$(python -c "import tesseract_core; print(tesseract_core.__file__.replace('__init__.py', ''))" || true)
-if [ -d "$runtime_path" ]; then
-    rm -rf "$runtime_path"/runtime
+# If the requirements pulled in `tesseract-core` (the SDK), replace it with the SDK
+# that is building this image, so it matches the runtime installed below.
+# Reinstalling also removes the runtime that came with the replaced version.
+if python -I -c "import importlib.metadata as m; m.version('tesseract-core')" > /dev/null 2>&1; then
+    uv -v pip install --compile-bytecode --reinstall-package tesseract-core ./tesseract_sdk
 fi
 
 uv -v pip install --compile-bytecode ./tesseract_runtime

@@ -73,6 +73,7 @@ RUN mkdir -p -m 0700 ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
 # Copy all dependencies, for both the specific Tesseract and the runtime
 WORKDIR /tmp/build
 COPY {{ tesseract_runtime_location }} ./tesseract_runtime/
+COPY {{ tesseract_sdk_location }} ./tesseract_sdk/
 COPY {{ tesseract_source_directory }}/{{ config.build_config.requirements._filename }} ./
 COPY {{ config.build_config.requirements._build_script }} ./
 COPY local_requirements/ ./local_requirements

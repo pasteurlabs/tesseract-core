@@ -211,6 +211,51 @@ def stage_runtime_package(dest: Path) -> Path:
     return dest
 
 
+def stage_sdk_package(dest: Path) -> Path:
+    """Write this SDK out as an installable `tesseract-core` package, and return where.
+
+    A Tesseract that needs the SDK at runtime (for example to call other
+    Tesseracts through `TesseractReference`) lists `tesseract_core` in its
+    requirements, which installs whatever version an index resolves. The
+    runtime, on the other hand, is always the one staged by
+    `stage_runtime_package`, so the two can disagree. When the requirements
+    pull in `tesseract-core`, a build replaces it with this package, so the
+    SDK and the runtime inside a Tesseract come from the same source.
+
+    The package leaves out `tesseract_core/runtime`, which the runtime package
+    installs.
+    """
+    from tesseract_core import __version__ as tesseract_version
+
+    package_dir = Path(get_runtime_dir()).parent
+    copytree(
+        package_dir,
+        dest / "tesseract_core",
+        ignore=lambda src, names: [
+            *_ignore_pycache(src, names),
+            *(["runtime"] if Path(src) == package_dir else []),
+        ],
+    )
+    # Generated at install time, so not every installation has it
+    (dest / "tesseract_core" / "_version.py").write_text(
+        f"__version__ = {tesseract_version!r}\n"
+    )
+
+    dependencies = []
+    for req_str in requires("tesseract-core") or []:
+        req = Requirement(req_str)
+        if req.marker is None or "extra" not in str(req.marker):
+            dependencies.append(str(req))
+
+    pyproject = ENV.get_template("sdk_pyproject.toml.jinja").render(
+        version=tesseract_version,
+        dependencies=sorted(dependencies),
+        runtime_dependencies=get_runtime_dependencies(),
+    )
+    (dest / "pyproject.toml").write_text(pyproject)
+    return dest
+
+
 def declared_requirements_file(src_dir: Path, build_config: Any) -> Path | None:
     """The dependency file a Tesseract declares, or None when it declares none.
 
@@ -484,6 +529,7 @@ def prepare_build_context(
     template_values = {
         "tesseract_source_directory": "__tesseract_source__",
         "tesseract_runtime_location": "__tesseract_runtime__",
+        "tesseract_sdk_location": "__tesseract_sdk__",
         "config": resolved_config,
         "use_ssh_mount": use_ssh_mount,
         "secret_ids": secret_ids,
@@ -599,6 +645,7 @@ def prepare_build_context(
 
     runtime_source_dir = get_runtime_dir()
     stage_runtime_package(context_dir / "__tesseract_runtime__")
+    stage_sdk_package(context_dir / "__tesseract_sdk__")
 
     # Docker requires a .dockerignore file to be at the root of the build context
     dockerignore_path = runtime_source_dir / "meta" / ".dockerignore"
