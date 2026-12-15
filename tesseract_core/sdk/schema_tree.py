@@ -329,13 +329,7 @@ class ObjectSchema(SchemaNode):
 
     def _admits(self, provided: ObjectSchema, path: str) -> list[Issue]:
         issues = []
-        # A model's values have each of its fields, and other keys only if its
-        # schema says so; pydantic leaves additionalProperties out otherwise
-        extra = (
-            provided.additional
-            if "additionalProperties" in provided.schema or not provided.properties
-            else None
-        )
+        extra = provided.additional
         for key, want in self.properties.items():
             sub = _join(path, key)
             if key in provided.properties:
@@ -894,9 +888,10 @@ def compatible(provided: SchemaNode, expected: SchemaNode) -> Compatibility:
     casting rules. Others, such as ``pattern`` and ``format``, only compare as
     equal or unknown, and the rest are ignored.
 
-    ``provided`` is read the way pydantic writes schemas: an object with
-    ``properties`` is a model, whose values carry each of its fields and no
-    others unless the schema sets ``additionalProperties``.
+    Schemas are read as JSON Schema defines them. In particular, an object
+    schema without ``additionalProperties`` allows any other keys, which is
+    what pydantic emits for a model unless it forbids extra fields. A
+    Tesseract's own endpoint schemas forbid them.
 
     Args:
         provided: The parsed schema of the values on offer, such as an

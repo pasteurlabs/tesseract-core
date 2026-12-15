@@ -27,15 +27,6 @@ def _reference(example: str) -> dict:
     return {"type": "api_path", "ref": str(EXAMPLES / example / "tesseract_api.py")}
 
 
-def test_signature_is_published_in_the_schema():
-    schema = InputSchema.model_json_schema()
-    field = schema["properties"]["greeter"]
-    assert field["x-tesseract-type"] == "TesseractReference"
-    signature = field["x-tesseract-signature"]
-    assert signature["input"]["properties"].keys() == {"name"}
-    assert signature["output"]["properties"].keys() == {"greeting"}
-
-
 def test_matching_reference_is_accepted_and_callable():
     inputs = InputSchema(greeter=_reference("helloworld"))
     assert inputs.greeter.apply({"name": "Ada"}) == {"greeting": "Hello Ada!"}

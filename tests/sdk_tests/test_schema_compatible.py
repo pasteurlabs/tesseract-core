@@ -119,7 +119,8 @@ INCOMPATIBLE = [
     (Vec, FixedVec, {"x"}),
     (Vec, IntVec, {"x"}),
     (Optional_, Vec, {"x"}),
-    (Extra, ClosedVec, {"y"}),
+    # Extra keys aren't forbidden by Extra, so any of them could be sent
+    (Extra, ClosedVec, {"y", "{*}"}),
     (Vec, Extra, {"y"}),
 ]
 

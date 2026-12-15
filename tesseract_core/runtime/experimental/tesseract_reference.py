@@ -16,6 +16,8 @@ from pydantic import (
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 
+from ..schema_generation import apply_function_to_model_tree
+
 
 class TesseractReference:
     """Allows passing a reference to another Tesseract as input.
@@ -26,12 +28,11 @@ class TesseractReference:
 
     ``TesseractReference[In, Out]`` also declares what the referenced Tesseract's
     ``apply`` must accept and return: the inputs your Tesseract sends it (``In``)
-    and the outputs it reads back (``Out``), as pydantic models. The models are
-    published in the field's JSON schema under ``x-tesseract-signature``. When a
-    reference is validated, the referenced Tesseract's schema is checked against
-    them with :func:`tesseract_core.sdk.schema_tree.compatible`: every input
-    ``In`` describes must be valid input to it, and every output it can return
-    must be valid under ``Out``. A reference that fails this check is rejected
+    and the outputs it reads back (``Out``), as pydantic models. When a reference
+    is validated, the referenced Tesseract's schema is checked against them with
+    :func:`tesseract_core.sdk.schema_tree.compatible`: every input ``In``
+    describes must be valid input to it, and every output it can return must be
+    valid under ``Out``. A reference that fails this check is rejected
     with the reasons. A reference the check can't decide either way, for example
     because the Tesseract's outputs are typed ``Any``, is accepted.
 
@@ -167,19 +168,6 @@ class _ReferenceSignature:
             self._check, handler(source)
         )
 
-    def __get_pydantic_json_schema__(
-        self, schema: CoreSchema, handler: GetJsonSchemaHandler
-    ) -> JsonSchemaValue:
-        # Generating the models' own core schemas through the handler registers them
-        # as definitions of the document being built and returns $refs to them.
-        return {
-            **handler(schema),
-            "x-tesseract-signature": {
-                "input": handler(self.In.__pydantic_core_schema__),
-                "output": handler(self.Out.__pydantic_core_schema__),
-            },
-        }
-
     def _check(self, reference: TesseractReference) -> TesseractReference:
         """Reject ``reference`` if its ``apply`` doesn't fit the signature."""
         # Lazy, like the Tesseract class: the SDK is needed to reach the reference.
@@ -201,8 +189,13 @@ class _ReferenceSignature:
         schema = reference._tesseract.openapi_schema
         accepts = schema_tree.parse(schema, "#/components/schemas/Apply_InputSchema")
         returns = schema_tree.parse(schema, "#/components/schemas/Apply_OutputSchema")
-        # What is sent is serialized from In; what comes back is validated into Out
-        sends = schema_tree.parse(self.In.model_json_schema(mode="serialization"))
+        # What is sent is serialized from In; what comes back is validated into Out.
+        # Closed like the Tesseract's own schemas: a model sends only its fields,
+        # but pydantic's schema for it would allow any other keys too.
+        In = apply_function_to_model_tree(
+            self.In, lambda x, _: x, default_model_config=dict(extra="forbid")
+        )
+        sends = schema_tree.parse(In.model_json_schema(mode="serialization"))
         expects = schema_tree.parse(self.Out.model_json_schema(mode="validation"))
         problems = [
             f"{side}.{issue}"
