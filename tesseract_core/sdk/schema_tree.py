@@ -524,7 +524,9 @@ def map(
             the leaf's position: for example an :class:`ArraySchema` for an
             array field. It is ``None`` where the schema doesn't say, such as a
             key it doesn't declare or a union with no member that
-            accepts the value.
+            accepts the value. It is the schema of the leaf's position, not
+            a promise that the leaf fits it: only a union's member is chosen
+            by the value.
         schema: The parsed schema of ``tree``, from :func:`parse`.
         tree: A payload such as the inputs to :meth:`Tesseract.apply`: nested
             dicts, lists and tuples (NamedTuples included), with arrays and
