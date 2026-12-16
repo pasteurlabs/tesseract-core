@@ -1359,3 +1359,21 @@ def test_exit_when_parent_closes(monkeypatch):
     assert not watchers[0].is_alive()
     assert exit_codes == [1]
     assert killed == workers
+
+
+def test_validate_command_mirrors_apply(cli, cli_runner, dummy_tesseract_module):
+    inputs = dummy_tesseract_module.InputSchema(**test_input).model_dump_json(
+        context={"array_encoding": "base64"}
+    )
+    valid = {"inputs": json.loads(inputs)}
+    result = cli_runner.invoke(
+        cli, ["validate-apply", json.dumps(valid)], catch_exceptions=False
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == ""
+
+    invalid = {"inputs": {**valid["inputs"], "s": "not a number"}}
+    expected = cli_runner.invoke(cli, ["apply", json.dumps(invalid)])
+    result = cli_runner.invoke(cli, ["validate-apply", json.dumps(invalid)])
+    assert expected.exit_code == result.exit_code == 2
+    assert result.stderr == expected.stderr

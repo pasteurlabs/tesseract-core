@@ -198,6 +198,22 @@ def check_tesseract_api(api_module: ModuleType) -> None:
             ) from err
 
 
+def _make_validate_endpoint(name: str, Payload: type[BaseModel]) -> Callable:
+    """Create an endpoint that validates a payload for endpoint `name` without running it."""
+
+    def validate(payload: Payload) -> None:
+        # Validation happens where the payload is parsed, exactly as for `name`
+        pass
+
+    validate.__name__ = validate.__qualname__ = f"validate_{name}"
+    validate.__doc__ = (
+        f"Check a payload for {name} without running it.\n\n"
+        f"Validates the payload exactly as {name} does and reports the same errors. "
+        "Returns nothing if the payload is valid."
+    )
+    return validate
+
+
 def create_endpoints(api_module: ModuleType) -> list[Callable]:
     """Create the Tesseract API endpoints.
 
@@ -340,6 +356,13 @@ def create_endpoints(api_module: ModuleType) -> list[Callable]:
             return result
 
         endpoints.append(abstract_eval)
+
+    # Each endpoint that takes a payload gets a validate_<endpoint> twin, added
+    # before the testing endpoints so those don't get one.
+    for endpoint in list(endpoints):
+        Payload = endpoint.__annotations__.get("payload")
+        if Payload is not None:
+            endpoints.append(_make_validate_endpoint(endpoint.__name__, Payload))
 
     gradient_endpoints = {
         "jacobian",

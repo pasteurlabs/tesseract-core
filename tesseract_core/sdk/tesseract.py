@@ -1142,6 +1142,34 @@ class Tesseract:
         )
 
     @requires_client
+    def validate(self, endpoint: str, **kwargs: Any) -> None:
+        """Check inputs for an endpoint without running it.
+
+        Takes the same arguments as the endpoint's method, for example
+        ``validate("apply", inputs=...)`` or
+        ``validate("jacobian", inputs=..., jac_inputs=..., jac_outputs=...)``.
+
+        Args:
+            endpoint: The endpoint to check inputs for.
+            **kwargs: The arguments the endpoint's method would take.
+
+        Raises:
+            ValidationError: The inputs are invalid, exactly as calling the endpoint
+                would raise.
+        """
+        if f"validate_{endpoint}" not in self.available_endpoints:
+            raise NotImplementedError(
+                f"This Tesseract can't validate inputs for {endpoint}: either it "
+                "doesn't implement it, or it was built with an older runtime."
+            )
+        # abstract_eval's method calls its inputs abstract_inputs
+        payload = {
+            "inputs" if key == "abstract_inputs" else key: value
+            for key, value in kwargs.items()
+        }
+        self._client.run_tesseract(f"validate_{endpoint}", payload)
+
+    @requires_client
     def test(self, test_spec: dict) -> None:
         """Run a regression test, raising AssertionError on failure.
 
@@ -2020,7 +2048,7 @@ class HTTPClient:
         payload: dict | None = None,
         run_id: str | None = None,
         encoding: RequestedEncoding | None = None,
-    ) -> dict:
+    ) -> dict | None:
         url = f"{self.url}/{endpoint.lstrip('/')}"
         params = {"run_id": run_id} if run_id is not None else {}
         if encoding is None:
@@ -2087,7 +2115,9 @@ class HTTPClient:
                 break
         return {_EXPORTS_DONE_HEADER: ",".join(done)}
 
-    def _decode_response(self, response: requests.Response, endpoint: str) -> dict:
+    def _decode_response(
+        self, response: requests.Response, endpoint: str
+    ) -> dict | None:
         if response.status_code == requests.codes.unprocessable_entity:
             # Try and raise a more helpful error if the response is a Pydantic error
             try:
@@ -2156,7 +2186,7 @@ class HTTPClient:
         run_id: str | None = None,
         stream_logs: BoolOrCallable = False,
         encoding: RequestedEncoding | None = None,
-    ) -> dict:
+    ) -> dict | None:
         """Run a Tesseract endpoint.
 
         Args:
@@ -2172,7 +2202,8 @@ class HTTPClient:
                 defaults to ``none``.
 
         Returns:
-            The loaded JSON response from the endpoint, with decoded arrays.
+            The loaded JSON response from the endpoint, with decoded arrays, or
+            None for endpoints that return nothing.
         """
         method = "GET" if endpoint == "health" else "POST"
 
@@ -2274,7 +2305,7 @@ class LocalClient:
         run_id: str | None = None,
         stream_logs: BoolOrCallable = False,
         encoding: RequestedEncoding | None = None,
-    ) -> dict:
+    ) -> dict | None:
         """Run a Tesseract endpoint.
 
         Args:
@@ -2286,7 +2317,8 @@ class LocalClient:
                 both clients can be called the same way.
 
         Returns:
-            The loaded JSON response from the endpoint, with decoded arrays.
+            The loaded JSON response from the endpoint, with decoded arrays, or
+            None for endpoints that return nothing.
         """
         if endpoint not in self._endpoints:
             raise RuntimeError(f"Endpoint {endpoint} not found in Tesseract API.")

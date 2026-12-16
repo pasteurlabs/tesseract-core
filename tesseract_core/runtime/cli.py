@@ -727,6 +727,10 @@ def _create_user_defined_cli_command(
             # so they go through stdio redirection to the log file
             profiler.print_stats()
 
+        if result is None:
+            # e.g. validate_* endpoints, which only report errors
+            return
+
         result = output_to_bytes(
             result,
             output_format,

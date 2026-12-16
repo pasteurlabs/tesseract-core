@@ -198,10 +198,12 @@ supports:
 ```python
 >>> with Tesseract.from_source("examples/vectoradd/tesseract_api.py") as vectoradd:
 ...     print(vectoradd.available_endpoints)
-['apply', 'jacobian', 'health', 'check_gradients', 'test']
+['apply', 'jacobian', 'health', 'validate_apply', 'validate_jacobian', 'check_gradients', 'test']
 ```
 
 `vectoradd` implements `jacobian` but not JVP or VJP, so those don't appear.
+`health`, `validate_apply` and `validate_jacobian` are
+[generated for every Tesseract](../reference/endpoints.md).
 (`check_gradients` and `test` are listed because `from_source` serves Tesseracts
 in debug mode, which enables the [`check_gradients`](check-gradients-python) and
 [`test`](testing-a-tesseract) endpoints.)

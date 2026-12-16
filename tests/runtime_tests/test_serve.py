@@ -839,3 +839,90 @@ def test_apply_accept_compression_param_overrides_config(dummy_tesseract_module)
         headers={"Accept": "application/json+base64; compression=invalid"},
     )
     assert response_invalid.status_code >= 400
+
+
+def _payloads(dummy_tesseract_module):
+    """A valid payload for each endpoint of the dummy Tesseract."""
+    inputs = model_to_json(
+        dummy_tesseract_module.InputSchema.model_validate(test_input)
+    )
+    vector = {
+        "object_type": "array",
+        "shape": [3],
+        "dtype": "float64",
+        "data": {"buffer": [1.0, 1.0, 1.0], "encoding": "json"},
+    }
+    return {
+        "apply": {"inputs": inputs},
+        "jacobian": {"inputs": inputs, "jac_inputs": ["a"], "jac_outputs": ["result"]},
+        "jacobian_vector_product": {
+            "inputs": inputs,
+            "jvp_inputs": ["a"],
+            "jvp_outputs": ["result"],
+            "tangent_vector": {"a": vector},
+        },
+        "vector_jacobian_product": {
+            "inputs": inputs,
+            "vjp_inputs": ["a"],
+            "vjp_outputs": ["result"],
+            "cotangent_vector": {"result": vector},
+        },
+        "abstract_eval": {
+            "inputs": {
+                "a": {"dtype": "float64", "shape": [3]},
+                "b": {"dtype": "float64", "shape": [3]},
+                "s": 1.0,
+            }
+        },
+    }
+
+
+ENDPOINTS_WITH_PAYLOAD = [
+    "apply",
+    "jacobian",
+    "jacobian_vector_product",
+    "vector_jacobian_product",
+    "abstract_eval",
+]
+
+
+@pytest.mark.parametrize("endpoint", ENDPOINTS_WITH_PAYLOAD)
+def test_validate_accepts_a_valid_payload_without_running_the_endpoint(
+    dummy_tesseract_module, monkeypatch, endpoint
+):
+    def must_not_run(*args, **kwargs):
+        raise AssertionError(f"{endpoint} ran")
+
+    monkeypatch.setattr(dummy_tesseract_module, endpoint, must_not_run)
+    client = TestClient(create_rest_api(dummy_tesseract_module))
+    payload = _payloads(dummy_tesseract_module)[endpoint]
+
+    response = client.post(f"/validate_{endpoint}", json=payload)
+    assert response.status_code == 200, response.text
+    assert response.json() is None
+
+
+@pytest.mark.parametrize("endpoint", ENDPOINTS_WITH_PAYLOAD)
+def test_validate_reports_the_same_errors_as_the_endpoint(
+    http_client, dummy_tesseract_module, endpoint
+):
+    payload = _payloads(dummy_tesseract_module)[endpoint]
+    payload["inputs"] = {**payload["inputs"], "s": "not a number", "extra": 1}
+
+    expected = http_client.post(f"/{endpoint}", json=payload)
+    response = http_client.post(f"/validate_{endpoint}", json=payload)
+
+    assert expected.status_code == 422, expected.text
+    assert response.status_code == 422, response.text
+    assert response.json() == expected.json()
+
+
+def test_validate_endpoints_take_the_endpoints_own_request_schema(http_client):
+    paths = http_client.get("/openapi.json").json()["paths"]
+
+    def request_schema(path):
+        return paths[path]["post"]["requestBody"]["content"]["application/json"]
+
+    for endpoint in ENDPOINTS_WITH_PAYLOAD:
+        assert request_schema(f"/validate_{endpoint}") == request_schema(f"/{endpoint}")
+    assert "/validate_health" not in paths
