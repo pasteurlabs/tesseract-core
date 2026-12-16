@@ -123,9 +123,7 @@ class ArraySchema(SchemaNode):
 
 def _array_shape(schema: Mapping) -> tuple[int | None, ...] | None:
     shape_schema = schema.get("properties", {}).get("shape", {})
-    # Array[..., dtype]. Tesseracts built before tesseract-core 1.8 write
-    # "items" for a fixed rank too, with its length in maxItems.
-    if "items" in shape_schema and "maxItems" not in shape_schema:
+    if "items" in shape_schema:  # Array[..., dtype]
         return None
     dims = []
     for dim in shape_schema.get("prefixItems", ()):
