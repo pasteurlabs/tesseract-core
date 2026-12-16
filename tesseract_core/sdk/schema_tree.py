@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Literal, TypeVar
 
@@ -123,7 +123,9 @@ class ArraySchema(SchemaNode):
 
 def _array_shape(schema: Mapping) -> tuple[int | None, ...] | None:
     shape_schema = schema.get("properties", {}).get("shape", {})
-    if "items" in shape_schema:  # Array[..., dtype]
+    # Array[..., dtype]. Tesseracts built before tesseract-core 1.8 write
+    # "items" for a fixed rank too, with its length in maxItems.
+    if "items" in shape_schema and "maxItems" not in shape_schema:
         return None
     dims = []
     for dim in shape_schema.get("prefixItems", ()):
@@ -410,13 +412,14 @@ class _SchemaParser:
             return AnySchema()
 
         if "$ref" in schema:
-            return self._parse_ref(schema["$ref"], schema)
+            node = self._parse_ref(schema["$ref"], schema)
+            return _with_siblings(node, schema, "$ref")
 
         all_of = schema.get("allOf", ())
         if len(all_of) > 1:
             return _unsupported(f"'allOf' with {len(all_of)} members", schema)
         if all_of:
-            return self.parse(all_of[0])
+            return _with_siblings(self.parse(all_of[0]), schema, "allOf")
 
         node_type = next(t for t in _NODE_TYPES if t._matches(schema))
         return node_type._from_schema(schema, self)
@@ -441,6 +444,19 @@ class _SchemaParser:
         # reached; any other way into it is the same cycle, cut elsewhere.
         self._parsed[pointer] = node
         return node
+
+
+def _with_siblings(node: SchemaNode, schema: Mapping, keyword: str) -> SchemaNode:
+    """``node`` with the keys next to ``keyword`` in ``schema`` added to its ``schema``.
+
+    Such as the ``description`` pydantic writes next to a field's ``$ref``,
+    which says what this use of the definition is for, so it takes precedence
+    over the definition's own.
+    """
+    siblings = {k: v for k, v in schema.items() if k != keyword}
+    if not siblings:
+        return node
+    return replace(node, schema={**node.schema, **siblings})
 
 
 def _resolve_pointer(document: Any, pointer: str) -> Any:
@@ -574,8 +590,8 @@ def _join(path: str, segment: str) -> str:
 def iter_nodes(schema: SchemaNode) -> Iterator[SchemaNode]:
     """Yield ``schema`` and every node below it, parents before children.
 
-    Similar to :func:`ast.walk`. A ``$ref`` used in several places is a single
-    shared node, so it is yielded once per use.
+    Similar to :func:`ast.walk`. A ``$ref`` used in several places is
+    yielded once per use.
     """
     yield schema
     for child in schema._children().values():

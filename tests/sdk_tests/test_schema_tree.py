@@ -412,6 +412,67 @@ def test_parse_handles_schemas_pydantic_does_not_emit(schema, expected):
     assert schema_tree.parse(document) == expected
 
 
+# Shape schemas as tesseract-core 1.7 writes them, with "items" for any rank
+def _v1_7_shape(prefix_items=None, length=None):
+    shape = {"items": {"type": "integer"}, "type": "array"}
+    if length is not None:
+        shape.update(minItems=length, maxItems=length)
+    if prefix_items:
+        shape["prefixItems"] = prefix_items
+    return {**ARRAY, "properties": {"shape": shape}}
+
+
+@pytest.mark.parametrize(
+    "schema, shape",
+    [
+        (_v1_7_shape([{"enum": [1, 3], "type": "integer"}], 1), (3,)),
+        (_v1_7_shape(None, 0), ()),
+        (
+            _v1_7_shape(
+                [
+                    {"exclusiveMinimum": 0, "type": "integer"},
+                    {"enum": [1, 2], "type": "integer"},
+                ],
+                2,
+            ),
+            (None, 2),
+        ),
+        (_v1_7_shape(), None),  # Array[..., dtype]
+    ],
+)
+def test_array_shape_from_tesseracts_built_with_older_core(schema, shape):
+    assert schema_tree.parse(schema).shape == shape
+
+
+def test_keys_next_to_a_ref_describe_that_use():
+    from pydantic import BaseModel, Field
+
+    class Sub(BaseModel):
+        """What a Sub is."""
+
+        y: int
+
+    class Fields(BaseModel):
+        plain: Sub
+        described: Sub = Field(description="What this one is for", title="Mine")
+
+    fields = schema_tree.parse(Fields.model_json_schema()).properties
+    assert fields["described"].schema["description"] == "What this one is for"
+    assert fields["described"].schema["title"] == "Mine"
+    assert "properties" in fields["described"].schema
+    assert fields["plain"].schema["description"] == "What a Sub is."
+    assert fields["described"] == fields["plain"]
+    # Older pydantic and other tools wrap a described $ref in allOf
+    document = {
+        "properties": {
+            "old": {"allOf": [{"$ref": "#/$defs/Sub"}], "description": "Old style"}
+        },
+        "$defs": {"Sub": Sub.model_json_schema()},
+    }
+    old = schema_tree.parse(document).properties["old"]
+    assert old.schema["description"] == "Old style"
+
+
 def test_union_member_picked_by_json_type_and_closed_keys():
     ints_or_bools = schema_tree.parse({"type": ["integer", "boolean"]})
     pick = lambda node, leaf: node.type if node else None
