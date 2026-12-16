@@ -100,11 +100,7 @@ class ArraySchema(SchemaNode):
 
     @classmethod
     def _matches(cls, schema: Mapping) -> bool:
-        """``array_flags``, or ``object_type: "array"`` in older schemas."""
-        if "array_flags" in schema:
-            return True
-        object_type = schema.get("properties", {}).get("object_type", {})
-        return object_type.get("const") == "array"
+        return "array_flags" in schema
 
     @classmethod
     def _from_schema(cls, schema: Mapping, parser: _SchemaParser) -> ArraySchema:
@@ -139,9 +135,9 @@ def _array_shape(schema: Mapping) -> tuple[int | None, ...] | None:
 def _array_dtype(schema: Mapping) -> str | None:
     """The dtype an array field declares, or ``None`` if it accepts any.
 
-    Read from ``array_dtype`` where the schema has it (tesseract-core#898).
-    Older schemas only carry the dtype in the ``dtype`` property's
-    ``examples``, with ``float64`` there for an open field too; an open field
+    Read from ``array_dtype`` where the schema has it (tesseract-core#898,
+    in 1.16). Tesseracts built with older versions only carry the dtype in
+    the ``dtype`` property's ``examples``, with ``float64`` there for an open field too; an open field
     also accepts complex input, which a ``Float64`` field does not.
     """
     if "array_dtype" in schema:
