@@ -69,12 +69,22 @@ class SchemaNode:
         raise NotImplementedError
 
     def _accepts(self, value: Any) -> bool:
-        """Whether ``value`` could be meant for this node, judged by its top level.
+        """Whether ``value`` could be meant for this node as it is, judged by its top level.
 
         Used to pick a union's member. Only checks what is cheap to check
-        without descending into ``value``.
+        without descending into ``value``. Judged as the server sees ``value``
+        once the SDK has encoded it: arrays (numpy scalars included) as
+        arrays, everything else as JSON.
         """
         raise NotImplementedError
+
+    def _converts(self, value: Any) -> bool:
+        """Whether the server would convert ``value`` to this node, like a number to an array.
+
+        A member that :meth:`_accepts` ``value`` as it is wins over one that
+        only converts it, as in pydantic's unions.
+        """
+        return False
 
     def _children(self) -> dict[Any, SchemaNode]:
         """The nodes directly below this one, by property name or position.
@@ -120,6 +130,14 @@ class ArraySchema(SchemaNode):
             return False
         return self.shape is None or len(value.shape) == len(self.shape)
 
+    def _converts(self, value: Any) -> bool:
+        # A number is an array of shape (), and nested lists one of their depth
+        if _is_json_scalar(value) and isinstance(value, (int, float)):
+            return not self.shape
+        if _is_sequence(value):
+            return self.shape is None or _depth(value) == len(self.shape)
+        return False
+
 
 def _array_shape(schema: Mapping) -> tuple[int | None, ...] | None:
     shape_schema = schema.get("properties", {}).get("shape", {})
@@ -134,6 +152,17 @@ def _array_shape(schema: Mapping) -> tuple[int | None, ...] | None:
         else:
             dims.append(None)
     return tuple(dims)
+
+
+def _depth(value: Any) -> int:
+    """How deeply lists nest at the start of ``value``, the rank of the array it makes."""
+    depth = 0
+    while _is_sequence(value):
+        depth += 1
+        if not value:
+            break
+        value = value[0]
+    return depth
 
 
 def _array_dtype(schema: Mapping) -> str | None:
@@ -477,7 +506,7 @@ def map(
         func: Called as ``func(node, leaf)``, where ``node`` is the schema of
             the leaf's position: for example an :class:`ArraySchema` for an
             array field. It is ``None`` where the schema doesn't say, such as a
-            key it doesn't declare or a union with no single member that
+            key it doesn't declare or a union with no member that
             accepts the value.
         schema: The parsed schema of ``tree``, from :func:`parse`.
         tree: A payload such as the inputs to :meth:`Tesseract.apply`: nested
@@ -703,11 +732,26 @@ def _is_sequence(value: Any) -> bool:
 
 
 def _pick_union_member(value: Any, schema: UnionSchema) -> SchemaNode | None:
-    candidates = [m for m in schema.members if m._accepts(value)]
-    if len(candidates) > 1:
-        # Any accepts everything, so another member that accepts is more specific
-        candidates = [m for m in candidates if not isinstance(m, AnySchema)]
-    return candidates[0] if len(candidates) == 1 else None
+    """The member the server would validate ``value`` as, or ``None`` if none would.
+
+    As in pydantic's unions (in "smart" mode): a member that takes ``value`` as
+    it is wins over one that would convert it, and among those that take it
+    equally, the model that declares most of its keys, then the leftmost.
+    Except that ``Any`` loses to every other member that takes it equally.
+    """
+    for takes in ("_accepts", "_converts"):
+        candidates = [m for m in schema.members if getattr(m, takes)(value)]
+        specific = [m for m in candidates if not isinstance(m, AnySchema)]
+        if candidates:
+            # max() keeps the first of equals, so the leftmost wins a tie
+            return max(specific or candidates, key=lambda m: _keys_declared(m, value))
+    return None
+
+
+def _keys_declared(node: SchemaNode, value: Any) -> int:
+    if not isinstance(node, ObjectSchema):  # only takes a Mapping
+        return 0
+    return len(value.keys() & node.properties)
 
 
 # The Python types each JSON scalar type accepts
