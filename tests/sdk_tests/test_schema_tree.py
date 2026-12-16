@@ -350,7 +350,9 @@ NO_MEMBER = object()
 
 
 def _pydantic_union_fields():
-    from pydantic import BaseModel
+    from typing import Annotated, Literal
+
+    from pydantic import BaseModel, Field
 
     from tesseract_core.runtime import Array, Float32, Float64
 
@@ -361,6 +363,25 @@ def _pydantic_union_fields():
         x: Array[(None,), Float64]
         b: int = 0
 
+    class Cat(BaseModel):
+        kind: Literal["cat"] = "cat"  # a default doesn't make the tag optional
+        x: Array[(None,), Float32]
+
+    class Dog(BaseModel):
+        kind: Literal["dog"] = "dog"
+        x: Array[(None,), Float64]
+        b: int = 0
+
+    class Small(BaseModel):
+        kind: Literal["dog"]
+        size: Literal["s"]
+        x: Array[(None,), Float32]
+
+    class Big(BaseModel):
+        kind: Literal["dog"]
+        size: Literal["l"]
+        x: Array[(None,), Float64]
+
     class Fields(BaseModel):
         opt_scalar: Array[(), Float32] | None
         opt_vec: Array[(None,), Float32] | None
@@ -369,6 +390,11 @@ def _pydantic_union_fields():
         arr_or_list: Array[(None,), Float32] | list[float]
         f32_or_f64: Array[(None,), Float32] | Array[(None,), Float64]
         a_or_b: A | B
+        tagged: Annotated[Cat | Dog, Field(discriminator="kind")] | None
+        nested_tags: Annotated[
+            Cat | Annotated[Small | Big, Field(discriminator="size")],
+            Field(discriminator="kind"),
+        ]
 
     return Fields
 
@@ -394,6 +420,22 @@ def _pydantic_union_fields():
         # the model that declares most of the keys, then leftmost
         ("a_or_b", {"x": np.ones(2)}, {"x": F32_LEAF}),
         ("a_or_b", {"x": np.ones(2), "b": 1}, {"x": F64_LEAF, "b": 1}),
+        # a discriminated union goes by the tag alone, which must be set
+        (
+            "tagged",
+            {"kind": "cat", "x": np.ones(2), "b": 1},
+            {"kind": "cat", "x": F32_LEAF, "b": 1},
+        ),
+        ("tagged", {"kind": "dog", "x": np.ones(2)}, {"kind": "dog", "x": F64_LEAF}),
+        ("tagged", {"x": np.ones(2)}, NO_MEMBER),
+        ("tagged", {"kind": "cow", "x": np.ones(2)}, NO_MEMBER),
+        ("tagged", None, None),
+        (
+            "nested_tags",
+            {"kind": "dog", "size": "l", "x": np.ones(2)},
+            {"kind": "dog", "size": "l", "x": F64_LEAF},
+        ),
+        ("nested_tags", {"kind": "dog", "x": np.ones(2)}, NO_MEMBER),
     ],
 )
 def test_map_picks_union_member_like_pydantic(field, value, expected):
@@ -412,8 +454,11 @@ def test_map_picks_union_member_like_pydantic(field, value, expected):
     assert out == expected
     # pydantic picks the same member: it gives arrays of the dtype that member declares
     validated = adapter.validate_python(value)
-    if hasattr(validated, "model_dump"):
-        validated = {k: getattr(validated, k) for k in value}
+    if hasattr(validated, "model_dump"):  # a model keeps only the keys it declares
+        validated = {
+            k: getattr(validated, k) for k in type(validated).model_fields if k in value
+        }
+        expected = {k: v for k, v in expected.items() if k in validated}
     assert schema_tree.map(_dtype_of, schema.properties[field], validated) == expected
 
 

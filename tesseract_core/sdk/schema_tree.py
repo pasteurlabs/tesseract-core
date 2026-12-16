@@ -205,9 +205,16 @@ class LiteralSchema(SchemaNode):
 
 @dataclass(frozen=True)
 class UnionSchema(SchemaNode):
-    """``anyOf``, ``oneOf`` or a list of types: a value matching any of ``members``."""
+    """``anyOf``, ``oneOf`` or a list of types: a value matching any of ``members``.
+
+    ``tags`` holds, for each member, the properties a value must set to be
+    that member: the ``discriminator`` of the unions it came from.
+    """
 
     members: tuple[SchemaNode, ...]
+    tags: tuple[frozenset[str], ...] = field(
+        default=(), repr=False, compare=False, kw_only=True
+    )
 
     @classmethod
     def _matches(cls, schema: Mapping) -> bool:
@@ -228,12 +235,22 @@ class UnionSchema(SchemaNode):
             alternatives = [base]
         if schema.get("nullable") is True:
             alternatives.append({"type": "null"})
-        members = []
+        discriminator = schema.get("discriminator", {}).get("propertyName")
+        own = frozenset() if discriminator is None else frozenset({discriminator})
+        members, tags = [], []
         for alternative in alternatives:
             node = parser.parse(alternative)
             # Flatten nested unions, such as an optional discriminated union
-            members.extend(node.members if isinstance(node, UnionSchema) else [node])
-        return cls(tuple(members), schema=schema)
+            if isinstance(node, UnionSchema):
+                members.extend(node.members)
+                tags.extend(own | t for t in node._member_tags())
+            else:
+                members.append(node)
+                tags.append(own)
+        return cls(tuple(members), tags=tuple(tags), schema=schema)
+
+    def _member_tags(self) -> tuple[frozenset[str], ...]:
+        return self.tags or (frozenset(),) * len(self.members)
 
     def _children(self) -> dict[Any, SchemaNode]:
         return dict(enumerate(self.members))
@@ -736,11 +753,19 @@ def _pick_union_member(value: Any, schema: UnionSchema) -> SchemaNode | None:
 
     As in pydantic's unions (in "smart" mode): a member that takes ``value`` as
     it is wins over one that would convert it, and among those that take it
-    equally, the model that declares most of its keys, then the leftmost.
+    equally, the model that declares most of its keys, then the leftmost. In
+    a discriminated union, only the members whose tag ``value`` sets.
     Except that ``Any`` loses to every other member that takes it equally.
     """
+    members = [
+        m
+        for m, tags in zip(schema.members, schema._member_tags(), strict=True)
+        # pydantic rejects a member of a discriminated union without its tag,
+        # even one with a default, so a tag left out of `required` still counts
+        if not (tags and isinstance(value, Mapping)) or tags <= value.keys()
+    ]
     for takes in ("_accepts", "_converts"):
-        candidates = [m for m in schema.members if getattr(m, takes)(value)]
+        candidates = [m for m in members if getattr(m, takes)(value)]
         specific = [m for m in candidates if not isinstance(m, AnySchema)]
         if candidates:
             # max() keeps the first of equals, so the leftmost wins a tie
