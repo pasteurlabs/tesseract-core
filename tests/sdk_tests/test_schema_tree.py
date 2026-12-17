@@ -271,7 +271,7 @@ def test_map_picks_union_member_by_value(input_schema):
     ],
 )
 def test_array_dtype_from_schemas_without_array_dtype(dtype_property, expected):
-    """Tesseracts built before ``array_dtype`` existed only list it in ``examples``."""
+    """Tesseracts built before ``array_dtype`` (1.16) only list it in ``examples``."""
     schema = {"array_flags": [], "properties": {"dtype": dtype_property}}
     assert schema_tree.parse(schema).dtype == expected
 
@@ -391,13 +391,13 @@ INT, STR, NULL = ScalarSchema("integer"), ScalarSchema("string"), ScalarSchema("
             },
             ArraySchema((1, 3, None), "int8", False),
         ),
-        (  # an array from a Tesseract built before array_flags/array_dtype
+        (  # an array from a Tesseract built before array_dtype (1.16)
             {
+                "array_flags": [],
                 "properties": {
-                    "object_type": {"const": "array"},
                     "shape": {"items": {"type": "integer"}},
                     "dtype": {"examples": ["int8"], "enum": ["int8"]},
-                }
+                },
             },
             ArraySchema(None, "int8", False),
         ),
