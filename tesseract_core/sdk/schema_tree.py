@@ -18,6 +18,8 @@ for constraints that aren't modelled here, such as ``minimum`` or
 from __future__ import annotations
 
 import base64
+import json
+import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -28,6 +30,8 @@ import numpy as np
 __all__ = [
     "AnySchema",
     "ArraySchema",
+    "Compatibility",
+    "Issue",
     "LiteralSchema",
     "ObjectSchema",
     "ScalarSchema",
@@ -35,6 +39,7 @@ __all__ = [
     "SequenceSchema",
     "UnionSchema",
     "UnsupportedSchema",
+    "compatible",
     "fold",
     "iter_nodes",
     "map",
@@ -71,8 +76,18 @@ class SchemaNode:
     def _accepts(self, value: Any) -> bool:
         """Whether ``value`` could be meant for this node, judged by its top level.
 
-        Used to pick a union's member. Only checks what is cheap to check
-        without descending into ``value``.
+        Used to pick a union's member for a value. Only checks what is cheap to
+        check without descending into ``value``, so unlike
+        :meth:`_check_compatibility` it is not a full check.
+        """
+        raise NotImplementedError
+
+    def _check_compatibility(self, provided: Any, path: str) -> list[Issue]:
+        """The issues with passing values of ``provided``, a node of the same kind, here.
+
+        Compares two schemas, where :meth:`_accepts` looks at a single value.
+        Used by :func:`compatible`, which handles pairs of different kinds and
+        compares children by calling itself.
         """
         raise NotImplementedError
 
@@ -119,6 +134,65 @@ class ArraySchema(SchemaNode):
         if not (hasattr(value, "shape") and hasattr(value, "dtype")):
             return False
         return self.shape is None or len(value.shape) == len(self.shape)
+
+    def _check_compatibility(self, provided: ArraySchema, path: str) -> list[Issue]:
+        issues = []
+        if self.dtype is not None:
+            # An open field can hold any dtype it accepts
+            offered = (
+                _accepted_dtypes(provided.schema)
+                if provided.dtype is None
+                else frozenset([provided.dtype])
+            )
+            accepted = _accepted_dtypes(self.schema)
+            if offered is None or accepted is None:
+                if offered != {self.dtype}:
+                    issues.append(
+                        Issue(
+                            path,
+                            "unknown",
+                            f"can't tell whether dtype {self.dtype} is met",
+                        )
+                    )
+            elif not offered <= accepted:
+                issues.append(
+                    Issue(
+                        path,
+                        "incompatible",
+                        f"expected dtype {self.dtype}, got "
+                        f"{provided.dtype or 'any dtype'}, which can't be cast to it",
+                    )
+                )
+        if self.shape is None:
+            return issues
+        if provided.shape is None:
+            issues.append(
+                Issue(
+                    path, "incompatible", f"expected shape {self.shape}, got any shape"
+                )
+            )
+        elif len(provided.shape) != len(self.shape):
+            issues.append(
+                Issue(
+                    path,
+                    "incompatible",
+                    f"expected shape {self.shape}, got shape {provided.shape}",
+                )
+            )
+        else:
+            for i, (have, want) in enumerate(
+                zip(provided.shape, _shape_dims(self.schema), strict=False)
+            ):
+                if want is not None and (have is None or have not in want):
+                    issues.append(
+                        Issue(
+                            path,
+                            "incompatible",
+                            f"expected shape {self.shape}, got shape {provided.shape}"
+                            f" (dimension {i})",
+                        )
+                    )
+        return issues
 
 
 def _array_shape(schema: Mapping) -> tuple[int | None, ...] | None:
@@ -172,6 +246,17 @@ class LiteralSchema(SchemaNode):
         # Literals are JSON values; anything else (an array) can't be one,
         # and comparing an array or tracer with `in` isn't safe anyway
         return _is_json_scalar(value) and value in self.values
+
+    def _check_compatibility(self, provided: LiteralSchema, path: str) -> list[Issue]:
+        rejected = [
+            v
+            for v in provided.values
+            if not any(_same_value(v, w) for w in self.values)
+        ]
+        if not rejected:
+            return []
+        got = ", ".join(json.dumps(v) for v in rejected)
+        return [Issue(path, "incompatible", f"expected {_describe(self)}, got {got}")]
 
 
 @dataclass(frozen=True)
@@ -254,6 +339,44 @@ class ObjectSchema(SchemaNode):
             if isinstance(prop, LiteralSchema) and key in value
         )
 
+    def _check_compatibility(self, provided: ObjectSchema, path: str) -> list[Issue]:
+        issues = []
+        extra = provided.additional
+        for key, want in self.properties.items():
+            sub = _join(path, key)
+            if key in provided.properties:
+                if key in self.required and key not in provided.required:
+                    issues.append(
+                        Issue(sub, "incompatible", "required, but may be missing")
+                    )
+                issues += _compare(provided.properties[key], want, sub)
+            elif key in self.required:
+                issues.append(Issue(sub, "incompatible", "required, but not provided"))
+            elif extra is not None:
+                issues += _compare(extra, want, sub)
+        for key, have in provided.properties.items():
+            if key in self.properties:
+                continue
+            sub = _join(path, key)
+            if self.additional is None:
+                issues.append(Issue(sub, "incompatible", "provided, but not accepted"))
+            else:
+                issues += _compare(have, self.additional, sub)
+        if extra is not None:
+            sub = _join(path, "{*}")
+            if self.additional is None:
+                issues.append(
+                    Issue(
+                        sub,
+                        "incompatible",
+                        "may have keys other than "
+                        f"{sorted(self.properties)}, which aren't accepted",
+                    )
+                )
+            else:
+                issues += _compare(extra, self.additional, sub)
+        return issues
+
     def _children(self) -> dict[Any, SchemaNode]:
         extra = {} if self.additional is None else {...: self.additional}
         return {**self.properties, **extra}
@@ -296,6 +419,32 @@ class SequenceSchema(SchemaNode):
             return False
         return self.items is not None or len(value) <= len(self.prefix)
 
+    def _check_compatibility(self, provided: SequenceSchema, path: str) -> list[Issue]:
+        issues = []
+        for i in range(max(len(provided.prefix), len(self.prefix))):
+            have = provided.prefix[i] if i < len(provided.prefix) else provided.items
+            want = self.prefix[i] if i < len(self.prefix) else self.items
+            if have is None or want is None:
+                break
+            issues += _compare(have, want, _join(path, f"[{i}]"))
+        if provided.items is not None and self.items is not None:
+            issues += _compare(provided.items, self.items, _join(path, "[*]"))
+        provided_max = provided.schema.get(
+            "maxItems", len(provided.prefix) if provided.items is None else None
+        )
+        expected_max = self.schema.get(
+            "maxItems", len(self.prefix) if self.items is None else None
+        )
+        return issues + _compare_lengths(
+            provided.schema,
+            {**self.schema, "maxItems": expected_max}
+            if expected_max is not None
+            else self.schema,
+            path,
+            "array",
+            provided_max,
+        )
+
     def _children(self) -> dict[Any, SchemaNode]:
         extra = {} if self.items is None else {...: self.items}
         return {**dict(enumerate(self.prefix)), **extra}
@@ -321,6 +470,66 @@ class ScalarSchema(SchemaNode):
         if isinstance(value, bool):  # bool is an int subclass, but not a JSON number
             return self.type == "boolean"
         return isinstance(value, _SCALAR_PYTHON_TYPES[self.type])
+
+    def _check_compatibility(self, provided: ScalarSchema, path: str) -> list[Issue]:
+        widening = self.type == "number" and provided.type == "integer"
+        if provided.type != self.type and not widening:
+            return [
+                Issue(
+                    path,
+                    "incompatible",
+                    f"expected {_describe(self)}, got {_describe(provided)}",
+                )
+            ]
+        issues = []
+        if self.type in ("number", "integer"):
+            issues += _compare_bounds(provided.schema, self.schema, path, "a number")
+            step = self.schema.get("multipleOf")
+            if step is not None:
+                have = provided.schema.get("multipleOf")
+                if have is None:
+                    issues.append(
+                        Issue(path, "incompatible", f"expected a multiple of {step}")
+                    )
+                elif not (have / step).is_integer():
+                    issues.append(
+                        Issue(
+                            path,
+                            "unknown",
+                            f"can't tell whether {have} is a multiple of {step}",
+                        )
+                    )
+        if self.type == "string":
+            issues += _compare_lengths(
+                provided.schema,
+                self.schema,
+                path,
+                "string",
+                provided.schema.get("maxLength"),
+            )
+            for keyword in ("pattern", "format"):
+                want = self.schema.get(keyword)
+                if want is not None and provided.schema.get(keyword) != want:
+                    issues.append(
+                        Issue(
+                            path,
+                            "unknown",
+                            f"can't tell whether {keyword} {want!r} is met",
+                        )
+                    )
+        return issues
+
+    def _check_value_compatibility(self, value: Any, path: str) -> list[Issue]:
+        """The issues with passing the literal ``value`` here."""
+        if not self._accepts(value):
+            return [
+                Issue(
+                    path,
+                    "incompatible",
+                    f"expected {_describe(self)}, got {json.dumps(value)}",
+                )
+            ]
+        return _value_issues(self.schema, value, path)
 
 
 @dataclass(frozen=True)
@@ -638,6 +847,377 @@ def fold(
     """
     results = {k: fold(func, c) for k, c in schema._children().items()}
     return func(schema, results)
+
+
+Verdict = Literal["compatible", "unknown", "incompatible"]
+
+# Worst first, so that ``max`` over issues gives the overall verdict
+_SEVERITY: dict[str, int] = {"compatible": 0, "unknown": 1, "incompatible": 2}
+
+
+@dataclass(frozen=True)
+class Issue:
+    """One reason why a provided schema doesn't, or might not, fit an expected one.
+
+    ``path`` locates the issue in the format of :func:`map_with_path`, with
+    ``{*}`` for any dict key and ``[*]`` for any list item. ``verdict`` is
+    ``"incompatible"`` if some value of the provided schema is certainly
+    rejected there, and ``"unknown"`` if :func:`compatible` can't tell.
+    """
+
+    path: str
+    verdict: Literal["unknown", "incompatible"]
+    message: str
+
+    def __str__(self) -> str:
+        return f"{self.path or '<root>'}: {self.message}"
+
+
+@dataclass(frozen=True)
+class Compatibility:
+    """The result of :func:`compatible`: a verdict, and the issues behind it."""
+
+    issues: tuple[Issue, ...] = ()
+
+    @property
+    def verdict(self) -> Verdict:
+        """``"compatible"`` without issues, else the worst verdict among them."""
+        return max(
+            (issue.verdict for issue in self.issues),
+            key=_SEVERITY.__getitem__,
+            default="compatible",
+        )
+
+    def __str__(self) -> str:
+        return "\n".join([self.verdict, *(f"  {issue}" for issue in self.issues)])
+
+
+def compatible(provided: SchemaNode, expected: SchemaNode) -> Compatibility:
+    """Whether every value of the ``provided`` schema is valid under ``expected``.
+
+    This is the check behind passing one Tesseract's output to another's
+    input, or a reference to a Tesseract where a given signature is expected,
+    when only their schemas are known. It answers with one of three verdicts:
+
+    - ``"compatible"``: every value ``provided`` describes is valid under
+      ``expected``.
+    - ``"incompatible"``: some value ``provided`` describes is rejected, such
+      as a float where an integer is expected, an array of any size where one
+      of size 3 is expected, or a key ``expected`` doesn't allow.
+    - ``"unknown"``: the schemas don't say enough to decide, for example
+      where ``provided`` is ``Any``, where a schema couldn't be parsed, or
+      where both have a ``pattern`` and they differ.
+
+    Each verdict other than ``"compatible"`` comes with the :class:`Issue` s
+    that led to it, located by path.
+
+    Some JSON Schema keywords are compared: types, ``const`` and ``enum``,
+    numeric bounds, string and list lengths, required and additional keys,
+    and array shapes and dtypes, which follow the runtime's broadcasting and
+    casting rules. Others, such as ``pattern`` and ``format``, only compare as
+    equal or unknown, and the rest are ignored.
+
+    Schemas are read as JSON Schema defines them. In particular, an object
+    schema without ``additionalProperties`` allows any other keys, which is
+    what pydantic emits for a model unless it forbids extra fields. A
+    Tesseract's own endpoint schemas forbid them.
+
+    Args:
+        provided: The parsed schema of the values on offer, such as an
+            endpoint's outputs, from :func:`parse`.
+        expected: The parsed schema of what is accepted, such as an
+            endpoint's inputs.
+
+    Example:
+        Whether ``a``'s outputs can be passed as ``b``'s inputs::
+
+            outputs = schema_tree.parse(
+                a.openapi_schema, "#/components/schemas/Apply_OutputSchema"
+            )
+            inputs = schema_tree.parse(
+                b.openapi_schema, "#/components/schemas/Apply_InputSchema"
+            )
+            result = schema_tree.compatible(outputs, inputs)
+            if result.verdict == "incompatible":
+                raise ValueError(str(result))
+    """
+    return Compatibility(tuple(_compare(provided, expected, "")))
+
+
+def _compare(provided: SchemaNode, expected: SchemaNode, path: str) -> list[Issue]:
+    """The issues with passing values of ``provided`` where ``expected`` is accepted.
+
+    Rules that involve two kinds of node, or unions, are here, in order.
+    Pairs of the same kind go to the expected node's ``_check_compatibility``.
+    """
+    for node in (provided, expected):
+        if isinstance(node, UnsupportedSchema):
+            return [Issue(path, "unknown", node.reason)]
+    if type(expected) is AnySchema:
+        return []
+    if isinstance(provided, UnionSchema):
+        # Every alternative on offer has to be accepted
+        return [i for m in provided.members for i in _compare(m, expected, path)]
+    if isinstance(expected, UnionSchema):
+        return _compare_to_union(provided, expected, path)
+    if type(provided) is AnySchema:
+        return [
+            Issue(path, "unknown", "the provided schema doesn't say what the value is")
+        ]
+    if _tags_disjoint(provided, expected):
+        # A different variant: the tag says it all, the other fields are noise
+        return [
+            issue
+            for key, tag in expected.properties.items()
+            if isinstance(tag, LiteralSchema)
+            and isinstance(provided.properties.get(key), LiteralSchema)
+            for issue in tag._check_compatibility(
+                provided.properties[key], _join(path, key)
+            )
+        ]
+    if type(provided) is type(expected):
+        return expected._check_compatibility(provided, path)
+    if isinstance(provided, LiteralSchema) and isinstance(expected, ScalarSchema):
+        return [
+            issue
+            for value in provided.values
+            for issue in expected._check_value_compatibility(value, path)
+        ]
+    if isinstance(expected, ArraySchema) and _may_convert_to_array(provided):
+        # The runtime may turn a number or nested list into an array; whether it
+        # fits the shape and dtype depends on the value
+        return [
+            Issue(
+                path,
+                "unknown",
+                f"expected {_describe(expected)}, got {_describe(provided)}, "
+                "which only some values can be converted from",
+            )
+        ]
+    return [
+        Issue(
+            path,
+            "incompatible",
+            f"expected {_describe(expected)}, got {_describe(provided)}",
+        )
+    ]
+
+
+def _compare_to_union(
+    provided: SchemaNode, expected: UnionSchema, path: str
+) -> list[Issue]:
+    """Accepted if one member accepts all of ``provided``.
+
+    That is stricter than JSON Schema, where different values could each go
+    to a different member, but it is how discriminated unions are used.
+    """
+    # Members whose tag can't match provided's are left out, so the issues
+    # reported are those of the member a tagged value would go to
+    candidates = [
+        m for m in expected.members if not _tags_disjoint(provided, m)
+    ] or list(expected.members)
+    results = [_compare(provided, m, path) for m in candidates]
+    best = min(results, key=lambda issues: _SEVERITY[_worst(issues)])
+    if not best or len(candidates) == 1:
+        return best
+    if _worst(best) == "unknown":
+        return best
+    alternatives = ", ".join(_describe(m) for m in expected.members)
+    return [
+        Issue(
+            path,
+            "incompatible",
+            f"{_describe(provided)} matches none of the alternatives: {alternatives}",
+        )
+    ]
+
+
+def _may_convert_to_array(node: SchemaNode) -> bool:
+    """Whether some values of ``node`` are numbers or nested lists of them."""
+    if isinstance(node, ScalarSchema):
+        return node.type in ("number", "integer")
+    if isinstance(node, LiteralSchema):
+        return any(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in node.values
+        )
+    return isinstance(node, SequenceSchema)
+
+
+def _tags_disjoint(provided: SchemaNode, member: SchemaNode) -> bool:
+    """Whether two models have a tag (``Literal`` field) in common with no value in common."""
+    if not (isinstance(provided, ObjectSchema) and isinstance(member, ObjectSchema)):
+        return False
+    for key, tag in member.properties.items():
+        other = provided.properties.get(key)
+        if (
+            isinstance(tag, LiteralSchema)
+            and isinstance(other, LiteralSchema)
+            and not any(_same_value(v, w) for v in other.values for w in tag.values)
+        ):
+            return True
+    return False
+
+
+def _worst(issues: Sequence[Issue]) -> Verdict:
+    return Compatibility(tuple(issues)).verdict
+
+
+def _same_value(a: Any, b: Any) -> bool:
+    """Equal as JSON values: unlike in Python, ``true`` is not ``1``."""
+    return type(a) is type(b) and a == b
+
+
+def _describe(node: SchemaNode) -> str:
+    """A short description of ``node`` for messages, like ``"an array of shape (3,)"``."""
+    if isinstance(node, ArraySchema):
+        shape = "any shape" if node.shape is None else f"shape {node.shape}"
+        return f"an array of {shape} and dtype {node.dtype or 'any'}"
+    if isinstance(node, LiteralSchema):
+        return "one of " + ", ".join(json.dumps(v) for v in node.values)
+    if isinstance(node, ObjectSchema):
+        return "an object"
+    if isinstance(node, SequenceSchema):
+        return "a list"
+    if isinstance(node, ScalarSchema):
+        return {"integer": "an integer", "null": "null"}.get(
+            node.type, f"a {node.type}"
+        )
+    return "any value"
+
+
+# The keywords for a lower and an upper bound, with their exclusive versions
+_BOUNDS = (
+    ("minimum", "exclusiveMinimum", 1),
+    ("maximum", "exclusiveMaximum", -1),
+)
+_LENGTH_BOUNDS = {
+    "string": ("minLength", "maxLength"),
+    "array": ("minItems", "maxItems"),
+}
+
+
+def _bound(schema: Mapping, inclusive: str, exclusive: str) -> tuple[Any, bool] | None:
+    """A numeric bound as ``(value, is_exclusive)``, or ``None`` if there isn't one.
+
+    The tighter of the two keywords, if both are there.
+    """
+    bounds = []
+    if inclusive in schema:
+        bounds.append((schema[inclusive], False))
+    if isinstance(schema.get(exclusive), (int, float)):
+        bounds.append((schema[exclusive], True))
+    if not bounds:
+        return None
+    sign = 1 if inclusive == "minimum" else -1
+    # Tightest: largest lower bound (or smallest upper), exclusive breaking ties
+    return max(bounds, key=lambda b: (sign * b[0], b[1]))
+
+
+def _compare_bounds(
+    provided: Mapping, expected: Mapping, path: str, what: str
+) -> list[Issue]:
+    """Whether ``provided``'s numeric bounds are at least as tight as ``expected``'s."""
+    issues = []
+    for inclusive, exclusive, sign in _BOUNDS:
+        want = _bound(expected, inclusive, exclusive)
+        if want is None:
+            continue
+        have = _bound(provided, inclusive, exclusive)
+        ok = have is not None and (
+            sign * have[0] > sign * want[0]
+            or (have[0] == want[0] and (have[1] or not want[1]))
+        )
+        if not ok:
+            word = "at least" if sign == 1 else "at most"
+            strict = "more than" if sign == 1 else "less than"
+            bound = f"{strict if want[1] else word} {want[0]}"
+            issues.append(
+                Issue(
+                    path,
+                    "incompatible",
+                    f"expected {what} {bound}, which isn't guaranteed",
+                )
+            )
+    return issues
+
+
+def _compare_lengths(
+    provided: Mapping, expected: Mapping, path: str, kind: str, provided_max: Any
+) -> list[Issue]:
+    """Whether ``provided``'s length bounds are at least as tight as ``expected``'s.
+
+    ``provided_max`` is the most items or characters ``provided`` allows, or
+    ``None`` if there is no limit.
+    """
+    low, high = _LENGTH_BOUNDS[kind]
+    unit = "characters" if kind == "string" else "items"
+    issues = []
+    if provided.get(low, 0) < expected.get(low, 0):
+        issues.append(
+            Issue(path, "incompatible", f"expected at least {expected[low]} {unit}")
+        )
+    if high in expected and (provided_max is None or provided_max > expected[high]):
+        issues.append(
+            Issue(path, "incompatible", f"expected at most {expected[high]} {unit}")
+        )
+    return issues
+
+
+def _value_issues(schema: Mapping, value: Any, path: str) -> list[Issue]:
+    """The constraints of scalar ``schema`` that literal ``value`` breaks."""
+    issues = []
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        for inclusive, exclusive, sign in _BOUNDS:
+            bound = _bound(schema, inclusive, exclusive)
+            if bound is not None and not (
+                sign * value > sign * bound[0] or (value == bound[0] and not bound[1])
+            ):
+                issues.append(
+                    Issue(
+                        path,
+                        "incompatible",
+                        f"{value!r} is out of bounds ({inclusive} {bound[0]})",
+                    )
+                )
+    if isinstance(value, str):
+        if len(value) < schema.get("minLength", 0) or len(value) > schema.get(
+            "maxLength", len(value)
+        ):
+            issues.append(
+                Issue(path, "incompatible", f"{value!r} has the wrong length")
+            )
+        if "pattern" in schema and not re.search(schema["pattern"], value):
+            issues.append(
+                Issue(
+                    path,
+                    "incompatible",
+                    f"{value!r} doesn't match {schema['pattern']!r}",
+                )
+            )
+    return issues
+
+
+def _shape_dims(schema: Mapping) -> list[frozenset | None]:
+    """The sizes each dimension of an array schema accepts, ``None`` for any size.
+
+    Unlike ``ArraySchema.shape``, this keeps the 1 that a fixed size N also
+    accepts, because the runtime broadcasts it.
+    """
+    dims = []
+    for dim in schema.get("properties", {}).get("shape", {}).get("prefixItems", ()):
+        if "const" in dim:
+            dims.append(frozenset([dim["const"]]))
+        elif "enum" in dim:
+            dims.append(frozenset(dim["enum"]))
+        else:
+            dims.append(None)
+    return dims
+
+
+def _accepted_dtypes(schema: Mapping) -> frozenset[str] | None:
+    """The dtypes an array schema accepts (including castable ones), if it lists them."""
+    enum = schema.get("properties", {}).get("dtype", {}).get("enum")
+    return None if enum is None else frozenset(enum)
 
 
 def _example(schema: SchemaNode, seed: int = 42) -> Any:
