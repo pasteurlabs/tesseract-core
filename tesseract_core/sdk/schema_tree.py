@@ -74,11 +74,13 @@ class SchemaNode:
         raise NotImplementedError
 
     def _accepts(self, value: Any) -> bool:
-        """Whether ``value`` could be meant for this node, judged by its top level.
+        """Whether ``value`` could be meant for this node as it is, judged by its top level.
 
-        Used to pick a union's member for a value. Only checks what is cheap to
-        check without descending into ``value``, so unlike
-        :meth:`_check_compatibility` it is not a full check.
+        Used to pick a union's member. Only checks what is cheap to check
+        without descending into ``value``, so unlike
+        :meth:`_check_compatibility` it is not a full check. Judged as the
+        server sees ``value`` once the SDK has encoded it: arrays (numpy
+        scalars included) as arrays, everything else as JSON.
         """
         raise NotImplementedError
 
@@ -90,6 +92,14 @@ class SchemaNode:
         compares children by calling itself.
         """
         raise NotImplementedError
+
+    def _converts(self, value: Any) -> bool:
+        """Whether the server would convert ``value`` to this node, like a number to an array.
+
+        A member that :meth:`_accepts` ``value`` as it is wins over one that
+        only converts it, as in pydantic's unions.
+        """
+        return False
 
     def _children(self) -> dict[Any, SchemaNode]:
         """The nodes directly below this one, by property name or position.
@@ -130,6 +140,14 @@ class ArraySchema(SchemaNode):
         if not (hasattr(value, "shape") and hasattr(value, "dtype")):
             return False
         return self.shape is None or len(value.shape) == len(self.shape)
+
+    def _converts(self, value: Any) -> bool:
+        # A number is an array of shape (), and nested lists one of their depth
+        if _is_json_scalar(value) and isinstance(value, (int, float)):
+            return not self.shape
+        if _is_sequence(value):
+            return self.shape is None or _depth(value) == len(self.shape)
+        return False
 
     def _check_compatibility(self, provided: ArraySchema, path: str) -> list[Issue]:
         issues = []
@@ -206,6 +224,17 @@ def _array_shape(schema: Mapping) -> tuple[int | None, ...] | None:
     return tuple(dims)
 
 
+def _depth(value: Any) -> int:
+    """How deeply lists nest at the start of ``value``, the rank of the array it makes."""
+    depth = 0
+    while _is_sequence(value):
+        depth += 1
+        if not value:
+            break
+        value = value[0]
+    return depth
+
+
 def _array_dtype(schema: Mapping) -> str | None:
     """The dtype an array field declares, or ``None`` if it accepts any.
 
@@ -257,9 +286,16 @@ class LiteralSchema(SchemaNode):
 
 @dataclass(frozen=True)
 class UnionSchema(SchemaNode):
-    """``anyOf``, ``oneOf`` or a list of types: a value matching any of ``members``."""
+    """``anyOf``, ``oneOf`` or a list of types: a value matching any of ``members``.
+
+    ``tags`` holds, for each member, the properties a value must set to be
+    that member: the ``discriminator`` of the unions it came from.
+    """
 
     members: tuple[SchemaNode, ...]
+    tags: tuple[frozenset[str], ...] = field(
+        default=(), repr=False, compare=False, kw_only=True
+    )
 
     @classmethod
     def _matches(cls, schema: Mapping) -> bool:
@@ -280,12 +316,22 @@ class UnionSchema(SchemaNode):
             alternatives = [base]
         if schema.get("nullable") is True:
             alternatives.append({"type": "null"})
-        members = []
+        discriminator = schema.get("discriminator", {}).get("propertyName")
+        own = frozenset() if discriminator is None else frozenset({discriminator})
+        members, tags = [], []
         for alternative in alternatives:
             node = parser.parse(alternative)
             # Flatten nested unions, such as an optional discriminated union
-            members.extend(node.members if isinstance(node, UnionSchema) else [node])
-        return cls(tuple(members), schema=schema)
+            if isinstance(node, UnionSchema):
+                members.extend(node.members)
+                tags.extend(own | t for t in node._member_tags())
+            else:
+                members.append(node)
+                tags.append(own)
+        return cls(tuple(members), tags=tuple(tags), schema=schema)
+
+    def _member_tags(self) -> tuple[frozenset[str], ...]:
+        return self.tags or (frozenset(),) * len(self.members)
 
     def _children(self) -> dict[Any, SchemaNode]:
         return dict(enumerate(self.members))
@@ -682,8 +728,10 @@ def map(
         func: Called as ``func(node, leaf)``, where ``node`` is the schema of
             the leaf's position: for example an :class:`ArraySchema` for an
             array field. It is ``None`` where the schema doesn't say, such as a
-            key it doesn't declare or a union with no single member that
-            accepts the value.
+            key it doesn't declare or a union with no member that
+            accepts the value. It is the schema of the leaf's position, not
+            a promise that the leaf fits it: only a union's member is chosen
+            by the value.
         schema: The parsed schema of ``tree``, from :func:`parse`.
         tree: A payload such as the inputs to :meth:`Tesseract.apply`: nested
             dicts, lists and tuples (NamedTuples included), with arrays and
@@ -1279,11 +1327,34 @@ def _is_sequence(value: Any) -> bool:
 
 
 def _pick_union_member(value: Any, schema: UnionSchema) -> SchemaNode | None:
-    candidates = [m for m in schema.members if m._accepts(value)]
-    if len(candidates) > 1:
-        # Any accepts everything, so another member that accepts is more specific
-        candidates = [m for m in candidates if not isinstance(m, AnySchema)]
-    return candidates[0] if len(candidates) == 1 else None
+    """The member the server would validate ``value`` as, or ``None`` if none would.
+
+    As in pydantic's unions (in "smart" mode): a member that takes ``value`` as
+    it is wins over one that would convert it, and among those that take it
+    equally, the model that declares most of its keys, then the leftmost. In
+    a discriminated union, only the members whose tag ``value`` sets.
+    Except that ``Any`` loses to every other member that takes it equally.
+    """
+    members = [
+        m
+        for m, tags in zip(schema.members, schema._member_tags(), strict=True)
+        # pydantic rejects a member of a discriminated union without its tag,
+        # even one with a default, so a tag left out of `required` still counts
+        if not (tags and isinstance(value, Mapping)) or tags <= value.keys()
+    ]
+    for takes in ("_accepts", "_converts"):
+        candidates = [m for m in members if getattr(m, takes)(value)]
+        specific = [m for m in candidates if not isinstance(m, AnySchema)]
+        if candidates:
+            # max() keeps the first of equals, so the leftmost wins a tie
+            return max(specific or candidates, key=lambda m: _keys_declared(m, value))
+    return None
+
+
+def _keys_declared(node: SchemaNode, value: Any) -> int:
+    if not isinstance(node, ObjectSchema):  # only takes a Mapping
+        return 0
+    return len(value.keys() & node.properties)
 
 
 # The Python types each JSON scalar type accepts
