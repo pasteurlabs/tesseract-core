@@ -533,6 +533,35 @@ def test_parse_handles_schemas_pydantic_does_not_emit(schema, expected):
     assert schema_tree.parse(document) == expected
 
 
+def test_keys_next_to_a_ref_describe_that_use():
+    from pydantic import BaseModel, Field
+
+    class Sub(BaseModel):
+        """What a Sub is."""
+
+        y: int
+
+    class Fields(BaseModel):
+        plain: Sub
+        described: Sub = Field(description="What this one is for", title="Mine")
+
+    fields = schema_tree.parse(Fields.model_json_schema()).properties
+    assert fields["described"].schema["description"] == "What this one is for"
+    assert fields["described"].schema["title"] == "Mine"
+    assert "properties" in fields["described"].schema
+    assert fields["plain"].schema["description"] == "What a Sub is."
+    assert fields["described"] == fields["plain"]
+    # Older pydantic and other tools wrap a described $ref in allOf
+    document = {
+        "properties": {
+            "old": {"allOf": [{"$ref": "#/$defs/Sub"}], "description": "Old style"}
+        },
+        "$defs": {"Sub": Sub.model_json_schema()},
+    }
+    old = schema_tree.parse(document).properties["old"]
+    assert old.schema["description"] == "Old style"
+
+
 def test_union_member_picked_by_json_type_and_closed_keys():
     ints_or_bools = schema_tree.parse({"type": ["integer", "boolean"]})
     pick = lambda node, leaf: node.type if node else None
