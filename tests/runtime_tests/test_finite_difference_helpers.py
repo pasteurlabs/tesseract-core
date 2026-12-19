@@ -81,6 +81,86 @@ def test_apply_returning_a_dict(simple_inputs, algorithm):
     assert np.allclose(vjp["a"], [2.0, 2.0, 2.0], atol=1e-4)
 
 
+@pytest.mark.parametrize(
+    "algorithm, n_jacobian, n_vjp",
+    # 2n for central and n + 1 for forward differences, with n = 4 input elements;
+    # central Jacobians also evaluate the base point for the output shapes.
+    # Stochastic falls back to central for an input this small.
+    [("central", 9, 8), ("forward", 5, 5), ("stochastic", 9, 8)],
+)
+def test_each_point_is_evaluated_once(simple_inputs, algorithm, n_jacobian, n_vjp):
+    """All outputs share the evaluations, so more outputs do not cost more."""
+    points = []
+
+    def two_output_apply(inputs):
+        points.append((*inputs.a, inputs.s))
+        return {"scaled": inputs.a * inputs.s, "total": np.sum(inputs.a) * inputs.s}
+
+    jac = finite_difference_jacobian(
+        two_output_apply,
+        simple_inputs,
+        {"a", "s"},
+        {"scaled", "total"},
+        algorithm=algorithm,
+    )
+    assert len(points) == len(set(points)) == n_jacobian
+    assert np.allclose(jac["scaled"]["s"], [1.0, 2.0, 3.0])
+    assert np.allclose(jac["total"]["a"], [2.0, 2.0, 2.0])
+
+    points.clear()
+    vjp = finite_difference_vjp(
+        two_output_apply,
+        simple_inputs,
+        {"a", "s"},
+        {"scaled", "total"},
+        {"scaled": np.ones(3), "total": np.float64(1.0)},
+        algorithm=algorithm,
+    )
+    assert len(points) == len(set(points)) == n_vjp
+    assert np.allclose(vjp["a"], [4.0, 4.0, 4.0])
+    assert np.allclose(vjp["s"], 12.0)
+
+
+def test_unknown_algorithm_is_rejected(simple_inputs):
+    """Annotations are not enforced for users, so the helpers check the name."""
+    from typeguard import suppress_type_checks
+
+    with suppress_type_checks():
+        with pytest.raises(ValueError, match="Unknown algorithm"):
+            finite_difference_jacobian(
+                linear_apply, simple_inputs, {"a"}, {"result"}, algorithm="Central"
+            )
+        with pytest.raises(ValueError, match="Unknown algorithm"):
+            finite_difference_vjp(
+                linear_apply,
+                simple_inputs,
+                {"a"},
+                {"result"},
+                {"result": np.ones(3)},
+                algorithm="Central",
+            )
+
+
+@pytest.mark.parametrize("algorithm", ["central", "forward", "stochastic"])
+def test_no_outputs_perturb_nothing(simple_inputs, algorithm):
+    """With no outputs to differentiate, no perturbed point is evaluated."""
+    base = (*simple_inputs.a, simple_inputs.s)
+
+    def apply(inputs):
+        assert (*inputs.a, inputs.s) == base, "perturbed point evaluated"
+        return dict_apply(inputs)
+
+    jac = finite_difference_jacobian(
+        apply, simple_inputs, {"a", "s"}, set(), algorithm=algorithm
+    )
+    assert jac == {}
+    vjp = finite_difference_vjp(
+        apply, simple_inputs, {"a", "s"}, set(), {}, algorithm=algorithm
+    )
+    assert np.allclose(vjp["a"], 0.0)
+    assert np.allclose(vjp["s"], 0.0)
+
+
 class TestFiniteDifferenceJacobian:
     def test_linear_jacobian_central(self, simple_inputs):
         """Test Jacobian computation with central differences on a linear function."""
