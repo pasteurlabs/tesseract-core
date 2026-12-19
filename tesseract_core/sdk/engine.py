@@ -186,29 +186,67 @@ def stage_runtime_package(dest: Path) -> Path:
     `tesseract_core` is a namespace package wherever this is installed and
     importing `tesseract_core.runtime` does not drag in the SDK.
     """
-    from jinja2 import Template
-
-    from tesseract_core import __version__ as tesseract_version
-
     runtime_source_dir = get_runtime_dir()
     copytree(
         runtime_source_dir,
         dest / "tesseract_core" / "runtime",
         ignore=_ignore_pycache,
     )
-
-    # Copy meta files, rendering the Jinja templates among them.
     for metafile in (runtime_source_dir / "meta").glob("*"):
-        if metafile.suffix == ".jinja":
-            rendered = Template(metafile.read_text()).render(
-                runtime_dependencies=get_runtime_dependencies(),
-                version=tesseract_version,
-            )
-            (dest / metafile.stem).write_text(rendered)
-        else:
-            copy(metafile, dest)
-
+        copy(metafile, dest)
+    _write_pyproject(dest, include_sdk=False)
     return dest
+
+
+def stage_core_package(dest: Path) -> Path:
+    """Write this whole `tesseract-core` package (SDK and runtime) out as installable.
+
+    A Tesseract that needs the SDK at runtime (for example to call other
+    Tesseracts through `TesseractReference`) lists `tesseract_core` in its
+    requirements, which installs whatever version an index resolves, runtime
+    included. When the requirements pull in `tesseract-core`, a build installs
+    this package with its `runtime` extra in its place, instead of the package
+    staged by `stage_runtime_package`. Either way the runtime inside a
+    Tesseract is the one of the SDK that built it, and so is the SDK when there
+    is one.
+
+    This is a copy rather than the installed package itself, since that is
+    usually a wheel, with no source tree to install from.
+    """
+    from tesseract_core import __version__ as tesseract_version
+
+    package_dir = Path(get_runtime_dir()).parent
+    copytree(package_dir, dest / "tesseract_core", ignore=_ignore_pycache)
+    # Generated at install time, so not every installation has it
+    (dest / "tesseract_core" / "_version.py").write_text(
+        f"__version__ = {tesseract_version!r}\n"
+    )
+    _write_pyproject(dest, include_sdk=True)
+    return dest
+
+
+def _write_pyproject(dest: Path, include_sdk: bool) -> None:
+    """Write the `pyproject.toml` of a package staged from this SDK.
+
+    It has this SDK's version and the dependencies of its runtime, as
+    dependencies of a runtime-only package, or as the `runtime` extra of the
+    whole package next to the SDK's own.
+    """
+    from tesseract_core import __version__ as tesseract_version
+
+    sdk_dependencies = []
+    for req_str in requires("tesseract-core") or []:
+        req = Requirement(req_str)
+        if req.marker is None or "extra" not in str(req.marker):
+            sdk_dependencies.append(str(req))
+
+    pyproject = ENV.get_template("package_pyproject.toml.jinja").render(
+        include_sdk=include_sdk,
+        version=tesseract_version,
+        sdk_dependencies=sorted(sdk_dependencies),
+        runtime_dependencies=get_runtime_dependencies(),
+    )
+    (dest / "pyproject.toml").write_text(pyproject)
 
 
 def declared_requirements_file(src_dir: Path, build_config: Any) -> Path | None:
@@ -484,6 +522,7 @@ def prepare_build_context(
     template_values = {
         "tesseract_source_directory": "__tesseract_source__",
         "tesseract_runtime_location": "__tesseract_runtime__",
+        "tesseract_core_location": "__tesseract_core__",
         "config": resolved_config,
         "use_ssh_mount": use_ssh_mount,
         "secret_ids": secret_ids,
@@ -599,6 +638,7 @@ def prepare_build_context(
 
     runtime_source_dir = get_runtime_dir()
     stage_runtime_package(context_dir / "__tesseract_runtime__")
+    stage_core_package(context_dir / "__tesseract_core__")
 
     # Docker requires a .dockerignore file to be at the root of the build context
     dockerignore_path = runtime_source_dir / "meta" / ".dockerignore"

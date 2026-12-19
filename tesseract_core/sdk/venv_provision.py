@@ -117,14 +117,14 @@ def _conda() -> tuple[str, ...]:
 
 
 @functools.cache
-def _runtime_source_hash() -> str:
-    """Digest of the runtime source.
+def _source_hash() -> str:
+    """Digest of this package's source: the runtime, and the SDK that may replace one.
 
-    Not `__version__`, which does not change when the runtime is edited in a
+    Not `__version__`, which does not change when the source is edited in a
     development checkout.
     """
     digest = hashlib.sha256()
-    for path in sorted(get_runtime_dir().rglob("*.py")):
+    for path in sorted(get_runtime_dir().parent.rglob("*.py")):
         digest.update(path.read_bytes())
     return digest.hexdigest()
 
@@ -132,7 +132,7 @@ def _runtime_source_hash() -> str:
 def _expected_stamp(build_config: Any, requirements_file: Path | None) -> str:
     """Digest of everything an environment is built from."""
     digest = hashlib.sha256()
-    digest.update(_runtime_source_hash().encode())
+    digest.update(_source_hash().encode())
     digest.update(json.dumps(get_runtime_dependencies()).encode())
     provider = build_config.requirements.provider
     settings = {
@@ -301,30 +301,66 @@ def _warn_about_default_python() -> None:
     )
 
 
+def _has_sdk(python_executable: Path, env: dict[str, str] | None = None) -> bool:
+    """Whether the environment's requirements installed `tesseract-core`."""
+    try:
+        _run(
+            [
+                python_executable,
+                "-I",
+                "-c",
+                "import importlib.metadata as m; m.version('tesseract-core')",
+            ],
+            "Looking for tesseract-core",
+            env=env,
+        )
+    except RuntimeError:
+        return False
+    return True
+
+
 def _ensure_runtime(
     python_executable: Path,
     installer: Sequence[Any] | None = None,
     env: dict[str, str] | None = None,
 ) -> None:
-    """Install the runtime, staged from this SDK's source as in a container build."""
-    from .engine import stage_runtime_package
+    """Install the runtime, staged from this SDK's source as in a container build.
 
-    what = "Installing the Tesseract runtime"
+    If the requirements installed `tesseract-core`, which includes a runtime, it
+    is replaced by this whole package instead, so the SDK matches the runtime.
+    """
+    from .engine import stage_core_package, stage_runtime_package
+
+    replace_sdk = _has_sdk(python_executable, env)
+    if replace_sdk:
+        what = "Installing this Tesseract SDK and runtime in place of tesseract-core"
+    else:
+        what = "Installing the Tesseract runtime"
     with tempfile.TemporaryDirectory() as scratch:
-        staged = stage_runtime_package(Path(scratch) / "tesseract_runtime")
-        if installer is not None:
-            # pip compiles bytecode by default; uv has to be asked.
-            _run([*installer, "install", staged], what, env=env)
+        if replace_sdk:
+            staged = stage_core_package(Path(scratch) / "tesseract_core_package")
+            target = f"{staged}[runtime]"
         else:
+            target = stage_runtime_package(Path(scratch) / "tesseract_runtime")
+        if installer is not None:
+            if replace_sdk:
+                _run(
+                    [*installer, "uninstall", "--yes", "tesseract-core"], what, env=env
+                )
+            # pip compiles bytecode by default; uv has to be asked.
+            _run([*installer, "install", target], what, env=env)
+        else:
+            reinstall = ["--reinstall-package", "tesseract-core"] if replace_sdk else []
             _run(
                 [
                     *_uv(),
                     "pip",
                     "install",
                     "--compile-bytecode",
+                    *reinstall,
                     "--python",
                     python_executable,
-                    staged,
+                    target,
                 ],
                 what,
                 env=env,

@@ -39,7 +39,42 @@ def test_prepare_build_context(tmp_path_factory):
     engine.prepare_build_context(src_dir, build_dir, default_config)
     assert (build_dir / "__tesseract_source__" / "foo").exists()
     assert (build_dir / "__tesseract_runtime__").exists()
+    # The whole package, installed instead of the runtime when the requirements
+    # pull in tesseract-core
+    core = build_dir / "__tesseract_core__"
+    assert (core / "pyproject.toml").exists()
+    assert (core / "tesseract_core" / "sdk").is_dir()
+    assert (core / "tesseract_core" / "runtime").is_dir()
     assert (build_dir / "Dockerfile").exists()
+
+
+@pytest.mark.parametrize(
+    "stage, name, scripts, extras",
+    [
+        (engine.stage_runtime_package, "tesseract_runtime", {"tesseract-runtime"}, {}),
+        (
+            engine.stage_core_package,
+            "tesseract-core",
+            {"tesseract", "tesseract-core", "tesseract-runtime"},
+            {"runtime"},
+        ),
+    ],
+)
+def test_staged_packages_share_a_pyproject(tmp_path, stage, name, scripts, extras):
+    """The runtime alone and the whole package are described by one template."""
+    tomllib = pytest.importorskip("tomllib")
+    from tesseract_core import __version__
+
+    project = tomllib.loads((stage(tmp_path) / "pyproject.toml").read_text())["project"]
+    assert project["name"] == name
+    assert project["version"] == __version__
+    assert set(project["scripts"]) == scripts
+    assert set(project.get("optional-dependencies", {})) == set(extras)
+    # The runtime's dependencies are hard ones, or the runtime extra
+    runtime_deps = project.get("optional-dependencies", {}).get(
+        "runtime", project["dependencies"]
+    )
+    assert runtime_deps == engine.get_runtime_dependencies()
 
 
 def test_prepare_build_context_python_version(tmp_path_factory):

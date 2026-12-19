@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 import requests
 
+import tesseract_core
 from tesseract_core import Tesseract
 from tesseract_core.sdk import local_client, serving, venv_provision
 from tesseract_core.sdk.api_parse import TesseractBuildConfig
@@ -1119,6 +1120,41 @@ def test_builds_an_environment_for_dependencies_we_do_not_have(example_copy):
     assert (api_path.parent / venv_provision._MANAGED_VENV_NAME).is_dir(), (
         "no environment was built"
     )
+
+
+def test_a_required_sdk_is_replaced_with_this_one(dummy_tesseract_package):
+    """A Tesseract that requires `tesseract-core` gets this package, not an index's.
+
+    The runtime in the environment is always this SDK's, so an SDK resolved
+    from an index could be a different version than the runtime it sits next
+    to. Instead the whole package, runtime included, is this one, and the
+    separate runtime package isn't installed. The version shows which one is
+    installed: a development version like ours is on no index.
+    """
+    api_path = dummy_tesseract_package / "tesseract_api.py"
+    (dummy_tesseract_package / "tesseract_requirements.txt").write_text(
+        "tesseract-core\n"
+    )
+
+    python_executable = venv_provision.resolve_python_executable(api_path)
+
+    installed = subprocess.run(
+        [
+            python_executable,
+            # Isolated, or the checkout in the working directory is imported
+            "-I",
+            "-c",
+            (
+                "import importlib.metadata as m, tesseract_core.runtime.cli; "
+                "print(m.version('tesseract-core')); "
+                "print([d.name for d in m.distributions() if d.name == 'tesseract_runtime'])"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert installed == [tesseract_core.__version__, "[]"]
 
 
 def test_an_environment_built_once_is_reused(dummy_tesseract_package):
