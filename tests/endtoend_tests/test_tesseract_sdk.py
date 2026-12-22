@@ -23,6 +23,16 @@ expected_endpoints = {
     "check_gradients",
     "test",
 }
+expected_endpoints |= {
+    f"validate_{name}"
+    for name in (
+        "apply",
+        "jacobian",
+        "jacobian_vector_product",
+        "vector_jacobian_product",
+        "abstract_eval",
+    )
+}
 
 
 def test_available_endpoints(built_image_name):
@@ -145,6 +155,12 @@ def test_all_endpoints(
     """Test that all endpoints can be invoked without errors."""
     inputs = {"a": [1, 2], "b": [3, 4], "s": 1}
 
+    # validate_<endpoint> is called as validate("<endpoint>", ...), with its inputs
+    validated = None
+    if endpoint_name.startswith("validate_"):
+        validated = endpoint_name.removeprefix("validate_")
+        endpoint_name = validated
+
     if endpoint_name == "apply":
         inputs = {"inputs": inputs}
     elif endpoint_name == "jacobian":
@@ -215,26 +231,18 @@ def test_all_endpoints(
     else:
         inputs = {}
 
-    # Test from_tesseract_api
-    out = getattr(served_tesseract_module, endpoint_name)
-    if callable(out):
-        out(**inputs)
+    def invoke(tesseract):
+        if validated is not None:
+            assert tesseract.validate(validated, **inputs) is None
+            return
+        out = getattr(tesseract, endpoint_name)
+        if callable(out):
+            out(**inputs)
 
-    # Test from_image
-    out = getattr(served_tesseract_from_image, endpoint_name)
-    if callable(out):
-        out(**inputs)
-
-    # Test from_source
-    out = getattr(served_tesseract_from_source, endpoint_name)
-    if callable(out):
-        out(**inputs)
-
-    # Test URL access
-    vecadd = Tesseract.from_url(served_tesseract_remote)
-    out = getattr(vecadd, endpoint_name)
-    if callable(out):
-        out(**inputs)
+    invoke(served_tesseract_module)
+    invoke(served_tesseract_from_image)
+    invoke(served_tesseract_from_source)
+    invoke(Tesseract.from_url(served_tesseract_remote))
 
 
 def test_signature_consistency():
