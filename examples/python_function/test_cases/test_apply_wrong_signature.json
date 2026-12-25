@@ -1,0 +1,13 @@
+{
+  "endpoint": "apply",
+  "expected_outputs": null,
+  "expected_exception": "pydantic.ValidationError",
+  "expected_exception_regex": "constraint\\(\\) takes parameter\\(s\\) \\['x', 'v'\\], which are not inputs",
+  "atol": 1e-6,
+  "rtol": 1e-5,
+  "payload": {
+    "inputs": {
+      "constraint": "def constraint(x, v):\n    return x - v\n"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "endpoint": "apply",
+  "expected_outputs": null,
+  "expected_exception": "pydantic.ValidationError",
+  "expected_exception_regex": "ModuleNotFoundError: No module named 'scipy'",
+  "atol": 1e-6,
+  "rtol": 1e-5,
+  "payload": {
+    "inputs": {
+      "constraint": "import scipy.signal\n\n\ndef constraint(signals):\n    return scipy.signal.detrend(signals['x'])\n"
+    }
+  }
+}
