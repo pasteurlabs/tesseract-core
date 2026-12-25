@@ -20,8 +20,8 @@ from numpy.typing import ArrayLike
 from pydantic import BaseModel
 
 from tesseract_core.runtime.testing.finite_differences import (
-    _compute_central_diff_row,
-    _compute_forward_diff_row,
+    _compute_central_diff_rows,
+    _compute_forward_diff_rows,
     _dump_outputs,
     _step_too_small,
 )
@@ -204,31 +204,32 @@ def _compute_jacobian_elementwise(
         indices = list(np.ndindex(in_shape)) if in_shape else [()]
 
         for idx in indices:
-            for out_path in jac_outputs:
-                if algorithm == "central":
-                    grad = _compute_central_diff_row(
-                        apply_fn,
-                        inputs_dict,
-                        input_schema,
-                        in_path,
-                        out_path,
-                        idx,
-                        in_eps,
-                    )
-                elif algorithm == "forward":
-                    grad = _compute_forward_diff_row(
-                        apply_fn,
-                        inputs_dict,
-                        base_outputs,
-                        input_schema,
-                        in_path,
-                        out_path,
-                        idx,
-                        in_eps,
-                    )
-                else:
-                    raise ValueError(f"Unknown algorithm {algorithm}")
+            # One set of evaluations gives the row of every output
+            if algorithm == "central":
+                grads = _compute_central_diff_rows(
+                    apply_fn,
+                    inputs_dict,
+                    input_schema,
+                    in_path,
+                    jac_outputs,
+                    idx,
+                    in_eps,
+                )
+            elif algorithm == "forward":
+                grads = _compute_forward_diff_rows(
+                    apply_fn,
+                    inputs_dict,
+                    base_outputs,
+                    input_schema,
+                    in_path,
+                    jac_outputs,
+                    idx,
+                    in_eps,
+                )
+            else:
+                raise ValueError(f"Unknown algorithm {algorithm}")
 
+            for out_path, grad in grads.items():
                 if idx:
                     result[out_path][in_path][(Ellipsis, *idx)] = grad
                 else:
@@ -672,31 +673,31 @@ def finite_difference_vjp(
 
             for idx in indices:
                 # Compute gradient and contract with cotangent for each output
+                if algorithm == "central":
+                    grads = _compute_central_diff_rows(
+                        apply_fn,
+                        inputs_dict,
+                        input_schema,
+                        in_path,
+                        vjp_outputs,
+                        idx,
+                        in_eps,
+                    )
+                elif algorithm == "forward":
+                    grads = _compute_forward_diff_rows(
+                        apply_fn,
+                        inputs_dict,
+                        base_outputs,
+                        input_schema,
+                        in_path,
+                        vjp_outputs,
+                        idx,
+                        in_eps,
+                    )
+                else:
+                    raise ValueError(f"Unknown algorithm {algorithm}")
                 vjp_value = 0.0
-                for out_path in vjp_outputs:
-                    if algorithm == "central":
-                        grad = _compute_central_diff_row(
-                            apply_fn,
-                            inputs_dict,
-                            input_schema,
-                            in_path,
-                            out_path,
-                            idx,
-                            in_eps,
-                        )
-                    elif algorithm == "forward":
-                        grad = _compute_forward_diff_row(
-                            apply_fn,
-                            inputs_dict,
-                            base_outputs,
-                            input_schema,
-                            in_path,
-                            out_path,
-                            idx,
-                            in_eps,
-                        )
-                    else:
-                        raise ValueError(f"Unknown algorithm {algorithm}")
+                for out_path, grad in grads.items():
                     cotangent = np.asarray(cotangent_vector[out_path])
                     vjp_value += np.sum(cotangent * grad)
 
@@ -766,17 +767,17 @@ def _compute_vjp_stochastic(
             in_eps = eps[in_path]
             indices = list(np.ndindex(in_shape)) if in_shape else [()]
             for idx in indices:
+                grads = _compute_central_diff_rows(
+                    apply_fn,
+                    inputs_dict,
+                    input_schema,
+                    in_path,
+                    vjp_outputs,
+                    idx,
+                    in_eps,
+                )
                 vjp_value = 0.0
-                for out_path in vjp_outputs:
-                    grad = _compute_central_diff_row(
-                        apply_fn,
-                        inputs_dict,
-                        input_schema,
-                        in_path,
-                        out_path,
-                        idx,
-                        in_eps,
-                    )
+                for out_path, grad in grads.items():
                     cotangent = np.asarray(cotangent_vector[out_path])
                     vjp_value += np.sum(cotangent * grad)
                 if idx:
