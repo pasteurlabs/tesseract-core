@@ -2,6 +2,8 @@
 
 Tesseracts built via `tesseract build` are standard Docker images, so they can be shared, pushed, pulled, and deployed like any other container.
 
+Containerized Tesseracts do not inherit the host's environment; pass any required variables explicitly (for example with `docker run -e KEY=VALUE` or `tesseract serve --env KEY=VALUE`), or declare them under `env:` in `tesseract_config.yaml` (see {ref}`environment-variables`).
+
 ```{warning}
 A served Tesseract doesn't check who is calling it: anyone who can reach its port can call every endpoint. Restrict access with your network (firewall, VPN) or an authenticating reverse proxy. See {doc}`/content/concepts/security`.
 ```

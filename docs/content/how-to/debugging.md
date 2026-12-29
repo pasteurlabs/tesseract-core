@@ -294,6 +294,25 @@ $ tesseract build --config-override build_config.target_platform=linux/arm64
    - Functions called many times (`ncalls` column)
    - Unexpected functions appearing in the profile
 
+(environment-variables)=
+
+### The Tesseract can't see an environment variable
+
+A containerized Tesseract does not inherit the host's environment. A variable exported in your shell or set in Python's `os.environ` will not reach a container unless you pass it explicitly or bake it into the image via `env:` in `tesseract_config.yaml`. Launch paths that run on the host without containers do inherit the caller's environment.
+
+| Launch path                      | Inherits caller's environment? | How to pass variables                                                                        |
+| -------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------- |
+| `tesseract serve`                | No                             | `--env KEY=VALUE` / `-e KEY=VALUE`, or `env:` in `tesseract_config.yaml`                     |
+| `tesseract run`                  | No                             | `--env KEY=VALUE` / `-e KEY=VALUE`, or `env:` in `tesseract_config.yaml`                     |
+| `docker run`                     | No                             | `-e KEY=VALUE` / `--env KEY=VALUE`, or `env:` in `tesseract_config.yaml`                     |
+| `Tesseract.from_image()`         | No                             | `environment={"KEY": "VALUE"}`, `runtime_config={...}`, or `env:` in `tesseract_config.yaml` |
+| `Tesseract.from_source()`        | Yes[^scrub]                    | Caller's environment, `runtime_config={...}`, and `env:` in `tesseract_config.yaml`          |
+| `tesseract from-source`          | Yes[^scrub]                    | Caller's environment and `env:` in `tesseract_config.yaml`                                   |
+| `tesseract-runtime`              | Yes                            | Caller's environment                                                                         |
+| `Tesseract.from_tesseract_api()` | Yes                            | Caller's Python process (`os.environ`)                                                       |
+
+[^scrub]: When running in a separate Python interpreter (the default `.tesseract-venv`), Python import-path variables such as `PYTHONPATH` are scrubbed from the inherited environment so the caller's packages do not leak into the Tesseract's environment.
+
 ### Troubleshooting dependencies
 
 Dependency issues are a common source of build and runtime failures. Here's how to diagnose and fix them:
