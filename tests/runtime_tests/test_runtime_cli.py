@@ -1067,6 +1067,93 @@ def test_debug_server_binds_and_reports_given_address(monkeypatch, capsys):
     assert "127.0.0.1:54321" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "error_msg",
+    [
+        "error retrieving adapter endpoints: Expecting value: line 1 column 1 (char 0)",
+        "timed out waiting for adapter to connect",
+    ],
+)
+def test_start_debug_server_retries_transient_adapter_errors(
+    monkeypatch, capsys, error_msg
+):
+    """Transient debugpy adapter startup failures should be retried."""
+    import types
+
+    from tesseract_core.runtime import cli
+
+    attempts = []
+
+    def listen(addr):
+        attempts.append(addr)
+        if len(attempts) < 2:
+            raise RuntimeError(error_msg)
+
+    fake = types.SimpleNamespace(listen=listen, wait_for_client=lambda: None)
+    monkeypatch.setitem(sys.modules, "debugpy", fake)
+    monkeypatch.setattr(cli.time, "sleep", lambda _: None)
+
+    cli._start_debug_server(wait_for_client=False, host="127.0.0.1", port=54321)
+
+    assert len(attempts) == 2
+    assert "127.0.0.1:54321" in capsys.readouterr().err
+
+
+def test_start_debug_server_reraises_after_exhausting_retries(monkeypatch):
+    """Persistent transient adapter failures must re-raise after max attempts."""
+    import types
+
+    from tesseract_core.runtime import cli
+
+    attempts = 0
+
+    def listen(_addr):
+        nonlocal attempts
+        attempts += 1
+        raise RuntimeError(
+            "error retrieving adapter endpoints: Expecting value: line 1 column 1 (char 0)"
+        )
+
+    fake = types.SimpleNamespace(listen=listen, wait_for_client=lambda: None)
+    monkeypatch.setitem(sys.modules, "debugpy", fake)
+    monkeypatch.setattr(cli.time, "sleep", lambda _: None)
+
+    with pytest.raises(RuntimeError, match="error retrieving adapter endpoints"):
+        cli._start_debug_server(wait_for_client=False, host="127.0.0.1", port=54321)
+
+    assert attempts == cli._DEBUGPY_LISTEN_ATTEMPTS
+
+
+@pytest.mark.parametrize(
+    "error_msg",
+    [
+        "Can't listen for client connections: [Errno 98] Address already in use",
+        "",
+    ],
+)
+def test_start_debug_server_does_not_retry_non_transient_errors(monkeypatch, error_msg):
+    """Non-transient errors (such as port conflicts) must fail immediately."""
+    import types
+
+    from tesseract_core.runtime import cli
+
+    attempts = 0
+
+    def listen(_addr):
+        nonlocal attempts
+        attempts += 1
+        raise RuntimeError(error_msg)
+
+    fake = types.SimpleNamespace(listen=listen, wait_for_client=lambda: None)
+    monkeypatch.setitem(sys.modules, "debugpy", fake)
+    monkeypatch.setattr(cli.time, "sleep", lambda _: None)
+
+    with pytest.raises(RuntimeError):
+        cli._start_debug_server(wait_for_client=False, host="127.0.0.1", port=54321)
+
+    assert attempts == 1
+
+
 def test_debug_server_defaults_to_loopback():
     """A debugger is unauthenticated code execution, so default to loopback.
 

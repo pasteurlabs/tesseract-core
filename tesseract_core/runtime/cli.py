@@ -341,6 +341,14 @@ def _schema_to_docstring(schema: Any, current_indent: int = 0) -> str:
     return "\n".join(docstring)
 
 
+_DEBUGPY_TRANSIENT_ERRORS = (
+    "error retrieving adapter endpoints",
+    "timed out waiting for adapter to connect",
+)
+_DEBUGPY_LISTEN_ATTEMPTS = 3
+_DEBUGPY_RETRY_DELAY = 0.2
+
+
 def _start_debug_server(wait_for_client: bool, host: str, port: int) -> None:
     """Start a debugpy server for remote debugging.
 
@@ -366,7 +374,20 @@ def _start_debug_server(wait_for_client: bool, host: str, port: int) -> None:
     # feature itself (`--debug`), not a stray trace.
     import debugpy  # noqa: T100
 
-    debugpy.listen((host, port))  # noqa: T100
+    # Retry transient adapter startup failures (e.g. adapter dying before
+    # writing its endpoints JSON, or timing out on connect). debugpy only sets
+    # listen.called on success, so retrying in-process is safe. Non-transient
+    # errors (such as port conflicts) propagate immediately.
+    for attempt in range(1, _DEBUGPY_LISTEN_ATTEMPTS + 1):
+        try:
+            debugpy.listen((host, port))  # noqa: T100
+            break
+        except RuntimeError as exc:
+            msg = str(exc).lower()
+            is_transient = any(marker in msg for marker in _DEBUGPY_TRANSIENT_ERRORS)
+            if not is_transient or attempt == _DEBUGPY_LISTEN_ATTEMPTS:
+                raise
+            time.sleep(_DEBUGPY_RETRY_DELAY * attempt)
     # Report the address actually bound. Callers that remap it (a container
     # publishing it on a different host port) report the reachable address
     # themselves; this is the only report when there is no remapping.
