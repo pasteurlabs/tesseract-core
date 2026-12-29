@@ -54,7 +54,7 @@ class BaseBackend(ABC):
         """Start a new run."""
 
     @abstractmethod
-    def end_run(self) -> None:
+    def end_run(self, failed: bool = False) -> None:
         """End the current run."""
 
 
@@ -119,7 +119,7 @@ class FileBackend(BaseBackend):
     def start_run(self) -> None:
         """Start a new run. File backend doesn't need special start logic."""
 
-    def end_run(self) -> None:
+    def end_run(self, failed: bool = False) -> None:
         """End the current run. File backend doesn't need special end logic."""
 
 
@@ -209,9 +209,9 @@ class MLflowBackend(BaseBackend):
         run_extra_args = config.mlflow_run_extra_args
         self._mlflow.start_run(**run_extra_args)
 
-    def end_run(self) -> None:
+    def end_run(self, failed: bool = False) -> None:
         """End the current MLflow run."""
-        self._mlflow.end_run()
+        self._mlflow.end_run(status="FAILED" if failed else "FINISHED")
 
 
 def _create_backend(base_dir: str | None) -> BaseBackend:
@@ -386,9 +386,15 @@ def start_run(
 
     logfile = backend.log_dir / "tesseract.log"
 
+    failed = False
     try:
         with redirect_stdio(logfile, log_sink=log_sink):
             yield
+    except BaseException:
+        failed = True
+        raise
     finally:
-        backend.end_run()
-        _current_backend.reset(token)
+        try:
+            backend.end_run(failed=failed)
+        finally:
+            _current_backend.reset(token)

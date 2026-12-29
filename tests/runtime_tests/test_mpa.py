@@ -353,6 +353,60 @@ def test_mlflow_run_extra_args(mocker, dummy_mlflow_server):
     mocked_start_run.assert_called_with(**kwargs)
 
 
+def test_mlflow_end_run_marks_finished_on_success(
+    mocker, dummy_mlflow_server, tmp_path
+):
+    """A normal start_run exit ends the MLflow run with status FINISHED."""
+    mocked_start_run = mocker.patch("mlflow.start_run")
+    mocked_end_run = mocker.patch("mlflow.end_run")
+
+    update_config(mlflow_tracking_uri=dummy_mlflow_server)
+
+    with start_run(base_dir=str(tmp_path)):
+        pass
+
+    mocked_start_run.assert_called_once()
+    mocked_end_run.assert_called_once_with(status="FINISHED")
+
+
+def test_mlflow_end_run_marks_failed_on_exception(
+    mocker, dummy_mlflow_server, tmp_path
+):
+    """An exception inside start_run ends the MLflow run with status FAILED."""
+    mocked_start_run = mocker.patch("mlflow.start_run")
+    mocked_end_run = mocker.patch("mlflow.end_run")
+
+    update_config(mlflow_tracking_uri=dummy_mlflow_server)
+
+    with (
+        pytest.raises(RuntimeError, match="solver diverged"),
+        start_run(base_dir=str(tmp_path)),
+    ):
+        raise RuntimeError("solver diverged")
+
+    mocked_start_run.assert_called_once()
+    mocked_end_run.assert_called_once_with(status="FAILED")
+
+    with pytest.raises(RuntimeError, match="No active MPA run"):
+        log_metric("residual", 0.5)
+
+
+def test_mlflow_backend_end_run_status_arg(mocker, dummy_mlflow_server):
+    """MLflowBackend.end_run defaults to FINISHED and passes FAILED when failed=True."""
+    mocked_end_run = mocker.patch("mlflow.end_run")
+
+    update_config(mlflow_tracking_uri=dummy_mlflow_server)
+    backend = mpa.MLflowBackend()
+
+    backend.end_run()
+    backend.end_run(failed=True)
+
+    assert mocked_end_run.call_args_list == [
+        mocker.call(status="FINISHED"),
+        mocker.call(status="FAILED"),
+    ]
+
+
 def test_mlflow_run_extra_args_parsing():
     # This is actually a test for config.py but we add it here for now
 
