@@ -3,7 +3,7 @@
 
 import secrets
 import traceback
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import wraps
 from pathlib import Path
 from types import ModuleType
@@ -263,32 +263,36 @@ def _check_step(
         )
 
 
-def _compute_central_diff_row(
+def _compute_central_diff_rows(
     apply_fn: Callable,
     inputs_dict: dict[str, Any],
     input_schema: type[BaseModel],
     input_path: str,
-    output_path: str,
+    output_paths: Iterable[str],
     idx: tuple[int, ...],
     eps: float,
-) -> ArrayLike:
-    """Compute a single Jacobian row using central finite differences.
+) -> dict[str, ArrayLike]:
+    """Compute a Jacobian row per output using central finite differences.
 
     This is the core computation shared between gradient checking and the
-    finite_difference_jacobian helper.
+    finite_difference_jacobian helper. All outputs come from the same two
+    evaluations of apply_fn.
 
     Args:
         apply_fn: Function that takes validated inputs and returns outputs.
         inputs_dict: Dictionary of input values.
         input_schema: Pydantic schema for validating inputs.
         input_path: Path to the input being differentiated.
-        output_path: Path to the output to differentiate.
+        output_paths: Paths to the outputs to differentiate.
         idx: Index within the input array (empty tuple for scalars).
         eps: Perturbation magnitude.
 
     Returns:
-        The gradient of output_path with respect to input_path[idx].
+        The gradient of each output path with respect to input_path[idx].
     """
+    output_paths = list(output_paths)
+    if not output_paths:
+        return {}
     inputs_plus = _perturb_input(inputs_dict, input_path, idx, eps)
     inputs_minus = _perturb_input(inputs_dict, input_path, idx, -eps)
     step = (
@@ -299,22 +303,29 @@ def _compute_central_diff_row(
     outputs_plus = _dump_outputs(apply_fn(input_schema.model_validate(inputs_plus)))
     outputs_minus = _dump_outputs(apply_fn(input_schema.model_validate(inputs_minus)))
 
-    return (
-        get_at_path(outputs_plus, output_path) - get_at_path(outputs_minus, output_path)
-    ) / step
+    return {
+        output_path: (
+            get_at_path(outputs_plus, output_path)
+            - get_at_path(outputs_minus, output_path)
+        )
+        / step
+        for output_path in output_paths
+    }
 
 
-def _compute_forward_diff_row(
+def _compute_forward_diff_rows(
     apply_fn: Callable,
     inputs_dict: dict[str, Any],
     base_outputs: dict[str, Any],
     input_schema: type[BaseModel],
     input_path: str,
-    output_path: str,
+    output_paths: Iterable[str],
     idx: tuple[int, ...],
     eps: float,
-) -> ArrayLike:
-    """Compute a single Jacobian row using forward finite differences.
+) -> dict[str, ArrayLike]:
+    """Compute a Jacobian row per output using forward finite differences.
+
+    All outputs come from the same evaluation of apply_fn.
 
     Args:
         apply_fn: Function that takes validated inputs and returns outputs.
@@ -322,13 +333,16 @@ def _compute_forward_diff_row(
         base_outputs: Pre-computed outputs at the base point.
         input_schema: Pydantic schema for validating inputs.
         input_path: Path to the input being differentiated.
-        output_path: Path to the output to differentiate.
+        output_paths: Paths to the outputs to differentiate.
         idx: Index within the input array (empty tuple for scalars).
         eps: Perturbation magnitude.
 
     Returns:
-        The gradient of output_path with respect to input_path[idx].
+        The gradient of each output path with respect to input_path[idx].
     """
+    output_paths = list(output_paths)
+    if not output_paths:
+        return {}
     inputs_plus = _perturb_input(inputs_dict, input_path, idx, eps)
     step = (
         _element(inputs_plus, input_path, idx) - _element(inputs_dict, input_path, idx)
@@ -336,9 +350,14 @@ def _compute_forward_diff_row(
     _check_step(step, inputs_dict, input_path, idx, eps)
     outputs_plus = _dump_outputs(apply_fn(input_schema.model_validate(inputs_plus)))
 
-    return (
-        get_at_path(outputs_plus, output_path) - get_at_path(base_outputs, output_path)
-    ) / step
+    return {
+        output_path: (
+            get_at_path(outputs_plus, output_path)
+            - get_at_path(base_outputs, output_path)
+        )
+        / step
+        for output_path in output_paths
+    }
 
 
 @_cached_function(key_fn=_by_index)
@@ -366,9 +385,9 @@ def _jacobian_via_apply(
         def model_validate(cls, obj: Any) -> Any:
             return ApplySchema.model_validate({"inputs": obj})
 
-    return _compute_central_diff_row(
-        wrapped_apply, inputs, WrappedSchema, input_path, output_path, input_idx, eps
-    )
+    return _compute_central_diff_rows(
+        wrapped_apply, inputs, WrappedSchema, input_path, [output_path], input_idx, eps
+    )[output_path]
 
 
 @_cached_function(key_fn=_by_index)
